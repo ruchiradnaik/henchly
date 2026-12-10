@@ -1,4 +1,7 @@
 html, body, #root { height: 100%; }
+/* The app is one fixed screen: only its panes scroll, the page itself never does (no blank area in the desktop window). */
+html, body { overflow: hidden; overscroll-behavior: none; }
+.app > * { min-height: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .small { font-size: 13px; }
 .muted { color: var(--mute); }
@@ -7,7 +10,7 @@ html, body, #root { height: 100%; }
 .only-narrow, .only-mid, .narrow-only { display: none; }
 
 /* shell: two columns; a third only while a bot asks you to take over the screen */
-.app { height: 100%; display: grid; grid-template-columns: 284px minmax(0, 1fr); }
+.app { height: 100%; display: grid; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .app.with-screen { grid-template-columns: 284px minmax(0, 1fr) minmax(380px, 42%); }
 
 /* sidebar */
@@ -186,7 +189,7 @@ html, body, #root { height: 100%; }
 .thread-head > .settings { position: absolute; right: 14px; width: 34px; height: 34px; border: 0; background: none; }
 
 /* login */
-.login { min-height: 100%; display: grid; place-items: center; padding: 24px; background: var(--bg); }
+.login { height: 100%; overflow-y: auto; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .login-card { width: min(380px, 100%); display: grid; gap: 14px; justify-items: stretch; text-align: center; }
 .login-card > img { justify-self: center; }
 .login-card h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
@@ -206,3 +209,4 @@ html, body, #root { height: 100%; }
 .login input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .login .error { margin: 0; }
 .login-switch { border: 0; background: none; color: var(--mute); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; }
+.thread-head > .stop { position: absolute; left: 14px; padding: 5px 14px; font-size: 13px; }

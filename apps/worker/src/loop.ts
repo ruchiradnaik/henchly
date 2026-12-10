@@ -1,5 +1,5 @@
 import { generateText, type LanguageModel, type ModelMessage, type ToolResultPart } from 'ai'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, notInArray } from 'drizzle-orm'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { db, bots, runs, items, memory, usage, audit, publish, decryptSecret, redact, loadSkills, type Skill } from '@henchly/core'
@@ -37,7 +37,7 @@ async function sandbox(name: string, input: unknown, allowRisky = false) {
 }
 
 async function execute(ctx: Ctx, name: string, input: Record<string, any>, approved = false): Promise<any> {
-  if (ctx.mcp?.tools.has(name)) return { text: await ctx.mcp.call(name, input) } // text: treated as untrusted page content below
+  if (ctx.mcp?.tools.has(name)) return { text: await ctx.mcp.call(name, input, approved) } // text: treated as untrusted page content below
   switch (name) {
     case 'browser_submit': return sandbox('browser_click', { ref: input.ref }, approved)
     case 'skill_load': {
@@ -98,6 +98,7 @@ async function pause(ctx: Ctx, p: Omit<Pending, 'itemId' | 'lastUrl' | 'skill'>,
 // Works through the tool calls of one model turn. Returns Pending if the run must wait for the person.
 async function processQueue(ctx: Ctx, queue: Call[], results: ToolResultPart[]): Promise<Pending | null> {
   for (let i = 0; i < queue.length; i++) {
+    if ((await db.query.runs.findFirst({ where: eq(runs.id, ctx.runId), columns: { status: true } }))?.status === 'done') return null // stopped by the person
     const call = queue[i]!
     ctx.steps++
     const g = gate(call, ctx.mcp?.tools)
@@ -127,6 +128,7 @@ async function systemPrompt(ctx: Ctx) {
     '- Save lasting facts about the person with memory_save. Never save passwords or codes.',
     '- Stay in scope: help only with your job and your skills, plus questions about yourself and what you remember. For anything else, do not do the task and use no tools; say in one sentence that it is not your job, and suggest asking another bot or adding a skill for it.',
     '- Reply in short, plain sentences.',
+    ...(ctx.mcp?.tools.size ? ['- For email and calendar, use the gmail_ and calendar_ tools, never the browser. If one fails, say what failed and stop; do not try the website.'] : []),
     skills.length ? `Your skills (call skill_load before following one):\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : 'You have no skills assigned.',
     facts.length ? `What you remember about the person (id: fact):\n${facts.map((f) => `- ${f.id}: ${f.fact}`).join('\n')}` : 'You do not remember anything about the person yet.',
   ].join('\n')
@@ -138,7 +140,10 @@ export async function runRun(runId: string, opts: { model?: LanguageModel; mcp?:
   const bot = (await db.query.bots.findFirst({ where: eq(bots.id, run.botId) }))!
   const ctx: Ctx = { bot, runId, skills: await loadSkills(SKILLS_DIR), steps: run.steps, log: [] }
   const messages = run.messages as ModelMessage[]
-  const save = (set: Partial<typeof runs.$inferInsert>) => db.update(runs).set({ ...set, messages, steps: ctx.steps, updatedAt: new Date() }).where(eq(runs.id, runId))
+  // Never writes over a finished run: if the person pressed Stop, the run stays stopped.
+  const save = (set: Partial<typeof runs.$inferInsert>) => db.update(runs).set({ ...set, messages, steps: ctx.steps, updatedAt: new Date() })
+    .where(and(eq(runs.id, runId), notInArray(runs.status, ['done', 'error'])))
+  const stopped = async () => (await db.query.runs.findFirst({ where: eq(runs.id, runId), columns: { status: true } }))?.status === 'done'
   const t0 = Date.now()
   let key: string | null = null
 
@@ -170,6 +175,7 @@ export async function runRun(runId: string, opts: { model?: LanguageModel; mcp?:
     const model = opts.model ?? makeModel(bot, key)
     const system = await systemPrompt(ctx)
     for (;;) {
+      if (await stopped()) return
       if (ctx.steps >= LIMITS.steps || Date.now() - t0 > LIMITS.ms) {
         await say(ctx, `I stopped: this task hit the ${ctx.steps >= LIMITS.steps ? `${LIMITS.steps}-step` : 'time'} limit. Tell me if I should carry on.`)
         return finish('done')

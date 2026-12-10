@@ -2,7 +2,7 @@ import Markdown from 'react-markdown'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { ArrowUp, Brain, Check, FileText, Globe, Loader, Mail, Menu, MonitorUp, Moon, Plus, Settings, Sun, X, LogOut } from 'lucide-react'
 import { currentTheme, toggleTheme } from './theme'
-import { decide, getBots, getThread, handBack, sendMessage, type Bot, type Item, type RunEvent } from './api'
+import { decide, getBots, getThread, handBack, sendMessage, stopBot, type Bot, type Item, type RunEvent } from './api'
 import { BotEditor } from './BotEditor'
 import { signOut } from './Login'
 import { avatarSVG, kindOf, KINDS } from './avatar'
@@ -115,6 +115,16 @@ export function App() {
     }
   }
 
+  // Ends the bot's run, including one waiting on an approval or takeover. Any open stream ends with it.
+  async function stop() {
+    setError(null)
+    try {
+      await stopBot(activeId)
+      setItems((await getThread(activeId)).items)
+      await refreshBots()
+    } catch (err) { setError((err as Error).message) }
+  }
+
   function openScreen() {
     setScreenOpen(true)
     requestAnimationFrame(() => screenRef.current?.focus())
@@ -174,6 +184,7 @@ export function App() {
             </div>
           )}
           {bot && <span className={`state ${thinking ? 'working' : bot.state}`}>{thinking ? 'Thinking' : STATE_LABEL[bot.state]}</span>}
+          {bot && (busy || bot.state !== 'idle') && <button className="btn ghost stop" onClick={stop}>Stop</button>}
           {bot && <button className="icon-btn settings" aria-label={`${bot.name} settings`} title="Settings" onClick={() => setEditing(bot)}><Settings size={17} /></button>}
         </header>
 

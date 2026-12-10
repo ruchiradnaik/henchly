@@ -11,7 +11,7 @@ import { PgBoss } from 'pg-boss'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
   db, pool, migrateDb, bots, items, runs, memory, audit, connections, encryptSecret, decryptSecret, loadSkills, createSkill,
-  CHANNEL, JOB_RUN, JOB_KEY_TEST, type BusEvent, type Provider,
+  CHANNEL, JOB_RUN, JOB_KEY_TEST, publish, type BusEvent, type Provider,
 } from '@henchly/core'
 import { startTelegram, forward } from './telegram.ts'
 
@@ -372,6 +372,24 @@ app.post('/approvals/:id', async (c) => {
 })
 
 app.post('/takeovers/:id/hand-back', (c) => decideCard(c, 'takeover', 'done'))
+
+// Stops the bot's active run. Open cards close (approvals count as denied), so nothing waits on the person any more.
+// The worker sees the run as done before its next step and stops there.
+app.post('/bots/:id/stop', async (c) => {
+  const botId = c.req.param('id')
+  if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
+  const stopped = await db.update(runs).set({ status: 'done', pending: null, error: 'Stopped by the person', updatedAt: new Date() })
+    .where(and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE]))).returning({ id: runs.id })
+  if (!stopped.length) return c.json({ stopped: 0 })
+  const ids = stopped.map((r) => r.id)
+  await db.update(items).set({ data: sql`jsonb_set(${items.data}, '{status}', to_jsonb((case when ${items.kind} = 'approval' then 'denied' else 'done' end)::text))` })
+    .where(and(inArray(items.runId, ids), inArray(items.kind, ['approval', 'takeover']), sql`${items.data}->>'status' = 'pending'`))
+  const itemId = newId('b')
+  await db.insert(items).values({ id: itemId, botId, runId: ids[0], kind: 'bot', data: { kind: 'bot', id: itemId, text: 'Stopped. Tell me if you want me to try again.', time: hhmm() } })
+  await db.insert(audit).values(ids.map((runId) => ({ botId, runId, action: 'run-stopped', detail: {} })))
+  await publish({ botId, event: 'done' }) // ends any open chat stream for this bot
+  return c.json({ stopped: ids.length })
+})
 
 startTelegram({
   startRun: async (userId, botId, text) => {
