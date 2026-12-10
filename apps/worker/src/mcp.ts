@@ -1,0 +1,84 @@
+// Gmail and Calendar through Google's hosted MCP servers. Only the tools listed here reach the model,
+// and their risk is set here, never by the server or the model.
+import { createMCPClient, type MCPClient } from '@ai-sdk/mcp'
+import { and, eq } from 'drizzle-orm'
+import { db, connections, decryptSecret, type bots } from '@henchly/core'
+import type { Risk } from './tools.ts'
+
+export const CONNECTORS = {
+  gmail: {
+    url: 'https://gmailmcp.googleapis.com/mcp/v1',
+    tools: {
+      search_threads: 'read', get_thread: 'read', get_message: 'read', list_drafts: 'read', get_draft: 'read', list_labels: 'read',
+      create_draft: 'write', update_draft: 'write',
+      send_message: 'risky', reply: 'risky', forward: 'risky',
+    },
+  },
+  calendar: {
+    url: 'https://calendarmcp.googleapis.com/mcp/v1',
+    tools: {
+      list_calendars: 'read', list_events: 'read', get_event: 'read', search_events: 'read', suggest_time: 'read',
+      create_event: 'risky', update_event: 'risky', respond_to_event: 'risky', delete_event: 'risky',
+    },
+  },
+} as const satisfies Record<string, { url: string; tools: Record<string, Risk> }>
+export type Connector = keyof typeof CONNECTORS
+
+// One remote tool as the model sees it: name is `<connector>_<tool>`, e.g. gmail_send_message.
+export type McpTool = { connector: Connector; remote: string; risk: Risk; description: string; inputSchema: Record<string, unknown> }
+export type Mcp = { tools: Map<string, McpTool>; call: (name: string, input: Record<string, unknown>) => Promise<unknown>; close: () => Promise<void> }
+
+// Swaps the stored refresh token for a one-hour access token. The worker never stores the access token.
+async function accessToken(userId: string) {
+  const row = await db.query.connections.findFirst({ where: and(eq(connections.userId, userId), eq(connections.provider, 'google')) })
+  if (!row) throw new Error('Google is not connected. Connect it in the bot settings.')
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: decryptSecret(row.refreshEnc), client_id: process.env.GOOGLE_CLIENT_ID ?? '', client_secret: process.env.GOOGLE_CLIENT_SECRET ?? '' }),
+  })
+  const j = (await res.json()) as { access_token?: string; error?: string; error_description?: string }
+  if (!j.access_token) throw new Error(`Google refused the saved connection (${j.error ?? res.status}). Connect Google again in the bot settings.`)
+  return j.access_token
+}
+
+// Opens the bot's connectors for one run. Returns null when it has none.
+export async function openMcp(bot: Pick<typeof bots.$inferSelect, 'userId' | 'connectors'>): Promise<Mcp | null> {
+  const wanted = bot.connectors.filter((c): c is Connector => Object.hasOwn(CONNECTORS, c))
+  if (!wanted.length) return null
+  const token = await accessToken(bot.userId)
+  const clients = new Map<Connector, MCPClient>()
+  const tools = new Map<string, McpTool>()
+  try {
+    for (const c of wanted) {
+      const client = await createMCPClient({ transport: { type: 'http', url: CONNECTORS[c].url, headers: { Authorization: `Bearer ${token}` } } })
+      clients.set(c, client)
+      const allowed: Record<string, Risk> = CONNECTORS[c].tools
+      for (const t of (await client.listTools()).tools) {
+        const risk = Object.hasOwn(allowed, t.name) ? allowed[t.name]! : undefined
+        if (risk) tools.set(`${c}_${t.name}`, { connector: c, remote: t.name, risk, description: t.description ?? t.name, inputSchema: t.inputSchema as Record<string, unknown> })
+      }
+    }
+  } catch (err) {
+    await Promise.allSettled([...clients.values()].map((cl) => cl.close()))
+    throw new Error(`Could not reach Google: ${(err as Error).message}`)
+  }
+  return {
+    tools,
+    async call(name, input) {
+      const t = tools.get(name)!
+      const r = await clients.get(t.connector)!.callTool({ name: t.remote, arguments: input })
+      const text = ((r.content ?? []) as any[]).map((p) => (p.type === 'text' ? p.text : `[${p.type}]`)).join('\n')
+      if (r.isError) throw new Error(text.slice(0, 500) || `${name} failed`)
+      return text
+    },
+    close: async () => { await Promise.allSettled([...clients.values()].map((cl) => cl.close())) },
+  }
+}
+
+// Plain-language card for a risky remote call: the exact inputs, so the person sees what will be sent.
+export function mcpCard(name: string, input: Record<string, unknown>) {
+  const [connector, ...rest] = name.split('_')
+  const action = `${connector === 'gmail' ? 'Gmail' : 'Calendar'}: ${rest.join(' ')}`
+  const details = Object.entries(input).map(([k, v]) => `${k}: ${(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 300)}`)
+  return { action, summary: `The bot wants to ${rest.join(' ')} with your Google account.`, details }
+}

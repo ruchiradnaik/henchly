@@ -1,0 +1,205 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Plus, X } from 'lucide-react'
+import { createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, type Bot, type BotInput, type Provider } from './api'
+import { avatarSVG, kindOf, KINDS } from './avatar'
+
+const PROVIDERS: { id: Provider; label: string; model: string }[] = [
+  { id: 'anthropic', label: 'Anthropic', model: 'claude-sonnet-5-5' },
+  { id: 'openai', label: 'OpenAI', model: 'gpt-5' },
+  { id: 'google', label: 'Google', model: 'gemini-2.5-flash' },
+  { id: 'xai', label: 'xAI', model: '' },
+  { id: 'openrouter', label: 'OpenRouter', model: '' },
+  { id: 'ollama', label: 'Ollama (local, no key)', model: 'qwen3' },
+]
+
+type Draft = { name: string; description: string; instructions: string }
+
+// Create or edit a bot. The API key field is write-only: blank keeps the saved key.
+export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose: () => void; onSaved: (b: Bot) => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [f, setF] = useState<BotInput>(() => bot
+    ? { name: bot.name, job: bot.job, provider: bot.provider, model: bot.model, baseUrl: bot.baseUrl, skills: bot.skills, connectors: bot.connectors }
+    : { name: '', job: '', provider: 'anthropic', model: PROVIDERS[0].model, baseUrl: null, skills: [], connectors: [] })
+  const [apiKey, setApiKey] = useState('')
+  const [skills, setSkills] = useState<{ name: string; description: string }[]>([])
+  const [google, setGoogle] = useState<{ available: boolean; connected: boolean } | null>(null)
+  const [facts, setFacts] = useState<{ id: number; fact: string }[]>([])
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draftErr, setDraftErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    ref.current?.showModal()
+    getSkills().then(setSkills).catch(() => {})
+    getConnections().then((c) => setGoogle(c.google)).catch(() => {})
+    if (bot) getMemory(bot.id).then(setFacts).catch(() => {})
+  }, [bot])
+
+  const set = <K extends keyof BotInput>(k: K, v: BotInput[K]) => setF((o) => ({ ...o, [k]: v }))
+  const toggleSkill = (name: string) =>
+    set('skills', f.skills.includes(name) ? f.skills.filter((x) => x !== name) : [...f.skills, name])
+
+  const toggleConnector = (name: string) =>
+    set('connectors', f.connectors.includes(name) ? f.connectors.filter((x) => x !== name) : [...f.connectors, name])
+
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true); setMsg(null)
+    try {
+      const body = { ...f, ...(apiKey.trim() && { apiKey: apiKey.trim() }) }
+      const saved = bot ? await updateBot(bot.id, body) : await createBot(body)
+      setApiKey('')
+      onSaved(saved)
+      if (!bot) onClose()
+      else setMsg({ ok: true, text: 'Saved.' })
+    } catch (err) {
+      setMsg({ ok: false, text: (err as Error).message })
+    } finally { setBusy(false) }
+  }
+
+  async function test() {
+    if (!bot) return
+    setBusy(true); setMsg({ ok: true, text: 'Testing…' })
+    try { const r = await testKey(bot.id); setMsg({ ok: r.ok, text: r.ok ? `Key works. ${r.message}` : r.message }) }
+    catch (err) { setMsg({ ok: false, text: (err as Error).message }) }
+    finally { setBusy(false) }
+  }
+
+  async function addSkill() {
+    if (!draft) return
+    setDraftErr(null)
+    try {
+      const s = await createSkill(draft)
+      setSkills((list) => [...list, s].sort((a, b) => a.name.localeCompare(b.name)))
+      set('skills', [...f.skills, s.name])
+      setDraft(null)
+    } catch (err) { setDraftErr((err as Error).message) }
+  }
+
+  // Same character the sidebar will show: by name for the known cast, else by id (or the typed name for a new bot).
+  const nameKey = f.name.trim().toLowerCase()
+  const kind = kindOf(KINDS[nameKey] ? nameKey : bot?.id ?? (f.name.trim() || 'primary'))
+  const isOllama = f.provider === 'ollama'
+
+  return (
+    <dialog ref={ref} className="editor" onClose={onClose} aria-labelledby="editor-title">
+      <form onSubmit={save}>
+        <header className="ed-top">
+          <h2 id="editor-title">{bot ? `${bot.name} settings` : 'New bot'}</h2>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={() => ref.current?.close()}><X size={18} /></button>
+        </header>
+
+        <div className="ed-hero">
+          <span className="av" data-state={f.name.trim() ? 'idle' : 'working'} style={{ '--s': '76px' } as React.CSSProperties} dangerouslySetInnerHTML={{ __html: avatarSVG(kind) }} />
+          <input className="ed-name" aria-label="Name" required value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="Name your bot" />
+          <input className="ed-job" aria-label="Job" value={f.job} onChange={(e) => set('job', e.target.value)} placeholder="What does it do? e.g. Bookings, orders, comparisons" />
+        </div>
+
+        <section className="ed-group">
+          <h3 id="ed-model">Model</h3>
+          <div className="ed-row ed-2">
+            <label>Provider
+              <select value={f.provider} onChange={(e) => {
+                const p = PROVIDERS.find((x) => x.id === e.target.value)!
+                setF((o) => ({ ...o, provider: p.id, model: o.model && bot ? o.model : p.model }))
+              }}>
+                {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </select>
+            </label>
+            <label>Model<input required value={f.model} onChange={(e) => set('model', e.target.value)} placeholder="model id" /></label>
+          </div>
+          <div className="ed-row">
+            {isOllama
+              ? <label>Ollama URL<input value={f.baseUrl ?? ''} onChange={(e) => set('baseUrl', e.target.value || null)} placeholder="http://localhost:11434/api" /></label>
+              : <label>API key
+                  <input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
+                    placeholder={bot?.hasKey ? 'Saved. Leave blank to keep it.' : 'Paste your key'} required={!bot?.hasKey} />
+                  <small>Encrypted on the server. Never shown again or sent to the model.</small>
+                </label>}
+          </div>
+        </section>
+
+        <section className="ed-group">
+          <h3 id="ed-skills">Skills</h3>
+          {skills.map((s) => {
+            const on = f.skills.includes(s.name)
+            return (
+              <label key={s.name} className="ed-row ed-skill">
+                <span className="ed-skill-text"><b>{s.name}</b><small>{s.description}</small></span>
+                <span className={`switch${on ? ' on' : ''}`}>
+                  <input type="checkbox" checked={on} onChange={() => toggleSkill(s.name)} />
+                </span>
+              </label>
+            )
+          })}
+          {draft ? (
+            <div className="ed-row ed-draft" onKeyDown={(e) => { if (e.key === 'Enter' && !(e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); addSkill() } }}>
+              <label>Skill name<input autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="gift-ideas" /></label>
+              <label>What it does<input value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="Suggest gifts that fit a person and a budget." /></label>
+              <label>Steps for the bot
+                <textarea rows={4} value={draft.instructions} onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
+                  placeholder={'1. Ask who the gift is for and the budget.\n2. Find 3 to 5 ideas and compare prices.\n3. Ask before buying anything.'} />
+                <small>Saved as skills/{draft.name.trim().toLowerCase() || 'name'}/SKILL.md and switched on for this bot.</small>
+              </label>
+              {draftErr && <p className="error" role="alert">{draftErr}</p>}
+              <div className="ed-acts">
+                <button type="button" className="btn primary" onClick={addSkill} disabled={!draft.name.trim() || !draft.description.trim() || !draft.instructions.trim()}>Save skill</button>
+                <button type="button" className="btn ghost" onClick={() => { setDraft(null); setDraftErr(null) }}>Cancel</button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" className="ed-row ed-add" onClick={() => setDraft({ name: '', description: '', instructions: '' })}>
+              <span className="ed-add-icon"><Plus size={16} /></span>New custom skill
+            </button>
+          )}
+        </section>
+
+        {google?.available && (
+          <section className="ed-group">
+            <h3 id="ed-connectors">Gmail and Calendar</h3>
+            {google.connected ? (
+              <>
+                {[{ id: 'gmail', label: 'Gmail', note: 'Read mail and write drafts. Sending waits for your OK.' },
+                  { id: 'calendar', label: 'Calendar', note: 'Read events and find free time. Changes wait for your OK.' }].map((x) => {
+                  const on = f.connectors.includes(x.id)
+                  return (
+                    <label key={x.id} className="ed-row ed-skill">
+                      <span className="ed-skill-text"><b>{x.label}</b><small>{x.note}</small></span>
+                      <span className={`switch${on ? ' on' : ''}`}><input type="checkbox" checked={on} onChange={() => toggleConnector(x.id)} /></span>
+                    </label>
+                  )
+                })}
+                <div className="ed-row ed-fact"><span className="muted small">Google is connected for all your bots.</span>
+                  <button type="button" className="btn ghost" onClick={() => disconnectGoogle().then(() => { setGoogle({ ...google, connected: false }); set('connectors', []) })}>Disconnect</button>
+                </div>
+              </>
+            ) : (
+              <div className="ed-row ed-fact"><span className="muted small">Connect your Google account to let bots use Gmail and Calendar. Save your changes first: this leaves the page.</span>
+                <a className="btn ghost" href="/api/connect/google">Connect Google</a>
+              </div>
+            )}
+          </section>
+        )}
+
+        {bot && (
+          <section className="ed-group">
+            <h3 id="ed-memory">What {bot.name} remembers</h3>
+            {facts.length === 0 && <p className="ed-row muted small">Nothing yet.</p>}
+            {facts.map((m) => (
+              <div key={m.id} className="ed-row ed-fact"><span>{m.fact}</span>
+                <button type="button" className="btn ghost" onClick={() => forget(bot.id, m.id).then(() => setFacts((x) => x.filter((y) => y.id !== m.id)))}>Forget</button>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {msg && <p className={msg.ok ? 'muted small' : 'error'} role="status">{msg.text}</p>}
+        <footer className="ed-foot">
+          {bot && <button type="button" className="btn ghost" disabled={busy || (!bot.hasKey && !isOllama)} onClick={test}>Test key</button>}
+          <button className="btn primary" disabled={busy}>{bot ? 'Save' : 'Create bot'}</button>
+        </footer>
+      </form>
+    </dialog>
+  )
+}

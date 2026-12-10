@@ -1,0 +1,14 @@
+{
+  "name": "henchly",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --if-present test",
+    "test:e2e": "docker compose -p henchly-e2e -f docker-compose.yml -f apps/web/e2e/compose.e2e.yml up -d --build --wait && pnpm --filter @henchly/web test:e2e; s=$?; docker compose -p henchly-e2e -f docker-compose.yml -f apps/web/e2e/compose.e2e.yml logs --no-color > e2e-stack.log; docker compose -p henchly-e2e -f docker-compose.yml -f apps/web/e2e/compose.e2e.yml down -v; exit $s",
+    "reset-password": "pnpm --filter @henchly/server reset-password"
+  },
+  "packageManager": "pnpm@11.28.5"
+}

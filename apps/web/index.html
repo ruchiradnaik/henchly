@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#131315" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content="Henchly: open-source AI teammates for daily errands. Each bot runs on your model and API key, learns jobs from skill files, and asks before it books, buys or sends." />
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <title>Henchly · AI teammates you own</title>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="nav wrap">
+      <a class="logo" href="./" aria-label="Henchly home"><span class="av" data-av="logo" style="--s: 28px"></span>Henchly</a>
+      <nav aria-label="Sections"><a href="#cast">Bots</a><a href="#skills">Skills</a><a href="#safety">Safety</a><a href="#status">Status</a></nav>
+      <div class="nav-acts"><button class="icon-btn" id="theme-toggle" aria-label="Switch theme"></button><a class="btn ghost" href="https://github.com/ruchiradnaik/henchly">GitHub</a><a class="btn primary" href="#self-host">Self-host it</a></div>
+    </header>
+
+    <main id="main">
+      <section class="hero wrap">
+        <div class="hero-copy">
+          <h1>AI teammates you own.</h1>
+          <p class="hero-sub"><b>Open-source bots for your errands.</b> Each one runs on your model and your key, learns new jobs from skill files, and asks before it books, buys or sends.</p>
+          <div class="acts"><a class="btn primary big" href="#self-host">Self-host it</a><a class="btn ghost big" id="demo-link" href="/app/">Open the demo</a></div>
+        </div>
+        <ul class="crew" aria-label="Five Henchly bots: Primary, Errands, Inbox, Watcher and Research">
+          <li style="--k: 0.82"><span class="av" data-av="watcher"></span><span class="crew-tag">Watcher</span></li>
+          <li style="--k: 1"><span class="av" data-av="inbox" data-state="working"></span><span class="crew-tag">Inbox · working</span></li>
+          <li style="--k: 1.22"><span class="av" data-av="errands" data-state="needs-you"></span><span class="crew-tag">Errands · needs you</span></li>
+          <li style="--k: 1.04"><span class="av" data-av="primary"></span><span class="crew-tag">Primary</span></li>
+          <li style="--k: 0.86"><span class="av" data-av="research"></span><span class="crew-tag">Research</span></li>
+        </ul>
+      </section>
+
+      <figure class="window wrap" aria-label="The Henchly app: the Errands bot booking a table and asking for your OK">
+        <div class="win">
+          <aside class="win-side">
+            <div class="win-pinned">
+              <span class="tile"><span class="av" data-av="primary" style="--s: 48px"></span>Primary</span>
+              <span class="tile on"><span class="av" data-av="errands" data-state="needs-you" id="f-av" style="--s: 48px"></span>Errands</span>
+              <span class="tile"><span class="av" data-av="inbox" data-state="working" style="--s: 48px"></span>Inbox</span>
+            </div>
+            <div class="win-row"><span class="av" data-av="watcher" style="--s: 32px"></span><span><b>Watcher</b><small>Fare dropped: $382</small></span></div>
+            <div class="win-row"><span class="av" data-av="research" style="--s: 32px"></span><span><b>Research</b><small>Three dentists are open Saturday.</small></span></div>
+          </aside>
+          <div class="win-main">
+            <div class="win-head"><span class="who"><span class="av" data-av="errands" style="--s: 24px"></span><b>Errands</b><span class="model">claude-haiku-5-5</span></span></div>
+            <div class="win-items">
+              <p class="msg user">Book a table for 4 on Friday at 8 near the office. Somewhere quiet. Add it to our calendar.</p>
+              <div class="msg bot"><p>From memory: office at 5th &amp; Pine, usual guests Sam, Priya and Leo, and you like quiet places with a vegetarian menu. Looking now.</p></div>
+              <p class="step"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" /><path d="M1.8 8h12.4M8 1.8c2 2 2 10.4 0 12.4M8 1.8c-2 2-2 10.4 0 12.4" /></svg>Searched 9 places. Compared reviews, noise and free slots.</p>
+              <div class="card" id="f-card">
+                <div class="card-head"><p class="card-title">Book and send invites</p><span class="state needs-you" id="f-pill">Needs your OK</span></div>
+                <p class="card-sum">Lantern House, Friday 20:00, 4 people. Free cancellation until Thursday 18:00.</p>
+                <div class="card-actions" id="f-actions"><button class="btn primary" data-decide="approved">Approve</button><button class="btn ghost" data-decide="denied">Deny</button></div>
+              </div>
+              <div class="msg bot" id="f-reply" tabindex="-1" hidden><p id="f-reply-text"></p></div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Sample data. Try Approve or Deny; nothing is booked.</figcaption>
+      </figure>
+
+      <section class="section wrap" id="cast" aria-labelledby="cast-h">
+        <h2 id="cast-h">A bot for each kind of errand.</h2>
+        <p class="lead">Every bot has a job, a memory and its own model and API key. Give the errands bot a fast cheap model and the research bot a local one that needs no key. By design, each key is encrypted at rest, used only for that bot's calls, and never shown to the model.</p>
+        <ul class="cast">
+          <li><span class="av" data-av="primary" style="--s: 104px"></span><b>Primary</b><span>Morning brief and weekly plan; hands work to the others.</span><code>claude-sonnet-5-5</code></li>
+          <li><span class="av" data-av="errands" style="--s: 104px"></span><b>Errands</b><span>Bookings, orders and comparisons.</span><code>claude-haiku-5-5</code></li>
+          <li><span class="av" data-av="inbox" style="--s: 104px"></span><b>Inbox</b><span>Sorts email, drafts replies, files bills.</span><code>gpt-5</code></li>
+          <li><span class="av" data-av="watcher" style="--s: 104px"></span><b>Watcher</b><span>Price drops and page changes.</span><code>gemini-2.5-flash</code></li>
+          <li><span class="av" data-av="research" style="--s: 104px"></span><b>Research</b><span>Answers and summaries.</span><code>qwen3, local, no key</code></li>
+        </ul>
+      </section>
+
+      <section class="section wrap split" id="skills" aria-labelledby="skills-h">
+        <div>
+          <h2 id="skills-h">Teach a bot a new job with one file.</h2>
+          <p class="lead">Skills use the open Agent Skills format: a folder with a SKILL.md. Write your own or install one someone else wrote, then choose which bots get it. A bot reads only the name and description until a task needs the rest. By design, scripts inside a skill run only in the sandbox.</p>
+          <p class="aside-note">The <code>requires</code> block is Henchly's addition; the format itself needs only a name and a description.</p>
+        </div>
+        <div class="file">
+          <p class="file-name">skills/restaurant-booking/SKILL.md</p>
+          <pre><span class="c">---</span>
+<b>name:</b> restaurant-booking
+<b>description:</b> Find and book a table that fits the user's taste, party and place.
+<b>requires:</b>
+  connectors: [google-calendar]
+  tools: [browser]
+  approvals: [book, send_invite]
+<span class="c">---</span>
+1. Read food and noise preferences from memory.
+2. Search 3–5 places nearby; check reviews and free slots.
+3. Fill the form up to the confirm step. Never pay.
+4. Ask for approval with name, time, party and cancellation policy.
+5. After approval, confirm and add a calendar event with guests.</pre>
+        </div>
+      </section>
+
+      <section class="section wrap" id="safety" aria-labelledby="safety-h">
+        <h2 id="safety-h">It asks before it acts.</h2>
+        <p class="lead">These are design rules for phase 1: sending, booking, buying and deleting wait for your OK. When a site needs a login, a CAPTCHA or a code from your phone, the bot pauses and hands you its screen. Bots will not enter payment details.</p>
+        <div class="pair">
+          <div class="card">
+            <div class="card-head"><p class="card-title">Book and send invites</p><span class="state needs-you">Needs your OK</span></div>
+            <p class="card-sum">Lantern House, Friday 20:00, 4 people.</p>
+            <p class="card-note">Approve or deny in the chat. Phone channels arrive in phase 2.</p>
+          </div>
+          <div class="card">
+            <div class="card-head"><p class="card-title">Take over the screen</p><span class="state needs-you">Needs you</span></div>
+            <p class="card-sum">Enter the 6-digit code from your phone.</p>
+            <p class="card-note">The bot's browser opens for you. Hand it back when you are done.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section wrap" id="status" aria-labelledby="status-h">
+        <h2 id="status-h">Where it is today.</h2>
+        <p class="lead">Henchly is early. Phase 1 runs on your machine today: one bot at a time with its own model and key, a sandboxed browser, skills, memory, approvals and takeover. Expect rough edges. This is the order the rest lands in.</p>
+        <ol class="roadmap">
+          <li class="now"><b>Phase 1</b><span>One bot, skills, memory, approvals, web chat with takeover screen</span><em class="state working">In progress</em></li>
+          <li><b>Phase 2</b><span>Operator console, connectors by manifest, Gmail and Calendar over MCP, Telegram or WhatsApp</span><em class="state">Planned</em></li>
+          <li><b>Phase 3</b><span>Many bots with a primary bot, routines on schedules and events</span><em class="state">Planned</em></li>
+          <li><b>Phase 4</b><span>Slack, Teams, email and voice; a vault for site logins</span><em class="state">Planned</em></li>
+          <li><b>Phase 5</b><span>Sharing and installing skills from a registry</span><em class="state">Planned</em></li>
+        </ol>
+      </section>
+
+      <section class="section wrap host" id="self-host" aria-labelledby="host-h">
+        <span class="av" data-av="logo" data-state="working" style="--s: 88px"></span>
+        <h2 id="host-h">Run it on your machine.</h2>
+        <p class="lead">You need Docker. It runs the app, Postgres and the sandbox browser. Add two random secrets to <code>.env</code> first.</p>
+        <ol class="steps">
+          <li class="cmd"><code>git clone https://<wbr>github.com/<wbr>ruchiradnaik/<wbr>henchly &amp;&amp; cd henchly</code><button class="copy" data-copy="git clone https://github.com/ruchiradnaik/henchly && cd henchly">Copy</button></li>
+          <li class="cmd"><code>cp .env.example .env</code><button class="copy" data-copy="cp .env.example .env">Copy</button></li>
+          <li class="cmd"><code>openssl rand -base64 32</code><button class="copy" data-copy="openssl rand -base64 32">Copy</button></li>
+          <li class="cmd"><code>docker compose up --build -d</code><button class="copy" data-copy="docker compose up --build -d">Copy</button></li>
+        </ol>
+        <p class="aside-note">Run the third command twice and paste the results into <code>HENCHLY_MASTER_KEY</code> and <code>BETTER_AUTH_SECRET</code> in <code>.env</code>. Then open <code>http://localhost:5173/app/</code>, create the owner account and add a bot with your API key, or point it at Ollama.</p>
+      </section>
+    </main>
+
+    <footer class="foot wrap">
+      <a class="logo" href="./"><span class="av" data-av="logo" style="--s: 24px"></span>Henchly</a>
+      <p>Open source under the MIT licence. <a href="https://github.com/ruchiradnaik/henchly">Source on GitHub</a>.</p>
+    </footer>
+    <script type="module" src="/src/site.ts"></script>
+  </body>
+</html>

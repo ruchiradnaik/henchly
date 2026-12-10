@@ -1,0 +1,8 @@
+# Isolated stack for the e2e test: own project name, fresh volumes, no clashing host ports.
+services:
+  postgres: { ports: !reset [] }
+  sandbox: { ports: !reset [] }
+  api:
+    ports: !override ["127.0.0.1:8795:8787"]
+    environment: { BETTER_AUTH_URL: "http://localhost:5185" }
+  web: { ports: !override ["127.0.0.1:5185:5173"] }

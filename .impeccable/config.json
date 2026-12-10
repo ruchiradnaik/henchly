@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "apps/web/index.html"
+        ],
+        "createdAt": "2026-12-10T19:27:27.417Z",
+        "reason": "Claude, evidence: detector reads index.html without site.css (loaded via site.ts through Vite); real sizes h1 clamp(40-78px), h2 clamp(30-48px), body 17px"
+      }
+    ]
+  }
+}

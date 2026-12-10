@@ -1,0 +1,29 @@
+{
+  "name": "@henchly/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "build": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit",
+    "start": "tsx src/index.ts",
+    "reset-password": "tsx --env-file-if-exists=../../.env src/reset-password.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@henchly/core": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "better-auth": "^1.7.30",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.0",
+    "pg": "^8.23.1",
+    "pg-boss": "^12.41.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

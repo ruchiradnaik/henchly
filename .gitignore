@@ -1,0 +1,10 @@
+node_modules
+dist
+.env
+.impeccable/config.local.json
+e2e-stack.log
+apps/web/test-results
+apps/web/playwright-report
+.impeccable/review/
+.impeccable/questions/
+**/.impeccable/hook.cache.json

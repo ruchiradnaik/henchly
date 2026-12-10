@@ -1,0 +1,86 @@
+# Whole stack: docker compose up --build   then open http://localhost:5173/app/
+# Needs HENCHLY_MASTER_KEY in .env (cp .env.example .env; openssl rand -base64 32).
+x-app: &app
+  build: .
+  restart: unless-stopped
+  volumes: ["./skills:/app/skills"] # API writes custom skills, worker reads them
+  environment: &env
+    DATABASE_URL: postgres://botyard:botyard@postgres:5432/botyard
+    HENCHLY_MASTER_KEY: ${HENCHLY_MASTER_KEY:?Set HENCHLY_MASTER_KEY in .env}
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: botyard
+      POSTGRES_PASSWORD: botyard
+      POSTGRES_DB: botyard
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "botyard"]
+      interval: 2s
+      retries: 30
+
+  api:
+    <<: *app
+    command: ["pnpm", "--filter", "@henchly/server", "start"]
+    environment:
+      <<: *env
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:5173}
+      HENCHLY_ALLOWED_EMAILS: ${HENCHLY_ALLOWED_EMAILS:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-common}
+      APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:-}
+      APPLE_CLIENT_SECRET: ${APPLE_CLIENT_SECRET:-}
+      APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHATS: ${TELEGRAM_CHATS:-}
+    ports: ["127.0.0.1:${API_PORT:-8787}:8787"]
+    networks: [internal]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  # Only the worker sees both networks: it reads the database and drives the sandbox.
+  worker:
+    <<: *app
+    command: ["pnpm", "--filter", "@henchly/worker", "start"]
+    environment:
+      <<: *env
+      SANDBOX_URL: http://sandbox:7070
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-} # Gmail and Calendar: the worker swaps the saved refresh token for an access token
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/api}
+    extra_hosts: ["host.docker.internal:host-gateway"] # Ollama on the host
+    networks: [internal, sandbox]
+    depends_on:
+      api: { condition: service_started } # api runs the migrations
+      sandbox: { condition: service_started }
+
+  web:
+    <<: *app
+    command: ["pnpm", "--filter", "@henchly/web", "dev", "--host", "0.0.0.0"]
+    environment: { API_URL: "http://api:8787" }
+    ports: ["127.0.0.1:${WEB_PORT:-5173}:5173"]
+    networks: [internal]
+    depends_on: [api]
+
+  # One cloud computer. shortcut: single sandbox for the single Phase 1 user; one container per user comes with multi-user (Phase 2).
+  sandbox:
+    build: ./sandbox
+    restart: unless-stopped
+    shm_size: 1gb
+    ports:
+      - "127.0.0.1:7070:7070" # tool server, for the worker when run with pnpm dev
+      - "127.0.0.1:6080:6080" # noVNC, shown in the app
+    volumes:
+      - profile:/profile      # browser profile, so logins survive runs
+      - workspace:/workspace
+    networks: [sandbox]       # not on the internal network: no route to Postgres or the API
+
+volumes: { pgdata: {}, profile: {}, workspace: {} }
+networks: { internal: {}, sandbox: {} }
