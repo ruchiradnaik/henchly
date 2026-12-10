@@ -28,6 +28,7 @@ Object.assign(process.env, {
   SANDBOX_URL: 'http://127.0.0.1:47871',
   API_PORT: '47870',
   API_HOST: '127.0.0.1',
+  HENCHLY_DESKTOP: '1',
   BETTER_AUTH_URL: 'http://localhost:47870',
   HENCHLY_MASTER_KEY: secrets.masterKey,
   BETTER_AUTH_SECRET: secrets.authSecret,

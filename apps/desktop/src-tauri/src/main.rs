@@ -146,7 +146,11 @@ async fn tokio_sleep(d: Duration) {
 }
 
 // Pages on localhost stay in the window; anything else opens in the person's browser.
-fn is_local(url: &tauri::Url) -> bool {
+// So do Henchly's /api/desktop/browser/* pages: Google sign-in refuses embedded windows.
+fn stays_in_app(url: &tauri::Url) -> bool {
+    if url.path().starts_with("/api/desktop/browser/") {
+        return false;
+    }
     matches!(url.scheme(), "tauri" | "asset")
         || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "tauri.localhost"))
 }
@@ -164,7 +168,7 @@ fn main() {
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(720.0, 520.0)
                 .on_navigation(move |url| {
-                    if is_local(url) {
+                    if stays_in_app(url) {
                         return true;
                     }
                     let _ = handle.opener().open_url(url.as_str(), None::<&str>);

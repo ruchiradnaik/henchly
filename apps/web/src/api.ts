@@ -35,7 +35,9 @@ export const getSkills = () => send<{ name: string; description: string }[]>('GE
 export const createSkill = (s: { name: string; description: string; instructions: string }) =>
   send<{ name: string; description: string }>('POST', '/api/skills', s)
 export const getMemory = (id: string) => send<{ id: number; fact: string }[]>('GET', `/api/bots/${encodeURIComponent(id)}/memory`)
-export const getConnections = () => send<{ google: { available: boolean; connected: boolean } }>('GET', '/api/connections')
+export const getConnections = () => send<{ google: { available: boolean; connected: boolean }; desktop: boolean }>('GET', '/api/connections')
+// Desktop app: a one-use link the app opens in the system browser (Google refuses embedded windows).
+export const connectGoogleTicket = () => send<{ url: string }>('POST', '/api/connect/google/ticket')
 export const disconnectGoogle = () => send('DELETE', '/api/connections/google')
 export const forget = (id: string, factId: number) => send('DELETE', `/api/bots/${encodeURIComponent(id)}/memory/${factId}`)
 
