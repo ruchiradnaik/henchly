@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Henchly</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #F1EEE7; --ink: #1d1b18; --mute: #6f6a62; --surface: #fff; --line: #e0dbd1; --accent: #1d1b18; --on-accent: #fff; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #161514; --ink: #f2efe9; --mute: #9b968e; --surface: #22201e; --line: #34312d; --accent: #f2efe9; --on-accent: #161514; } }
+    * { box-sizing: border-box; margin: 0; }
+    body { font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--ink); min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+    main { width: min(440px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 32px; }
+    h1 { font-size: 22px; font-weight: 600; margin-bottom: 8px; }
+    p { color: var(--mute); }
+    p + p { margin-top: 10px; }
+    .acts { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+    button { font: inherit; border-radius: 999px; padding: 9px 18px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
+    button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    button:disabled { opacity: .5; cursor: default; }
+    .err { color: #c0392b; margin-top: 14px; overflow-wrap: anywhere; }
+    .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: s 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
+    @keyframes s { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  </style>
+</head>
+<body>
+  <main aria-live="polite"><h1>Henchly</h1><p><span class="spin" aria-hidden="true"></span>Checking your computer…</p></main>
+  <script>
+    const { invoke } = window.__TAURI__.core
+    const main = document.querySelector('main')
+    let waiting = null
+
+    function show(title, html, actions = [], error = '') {
+      main.innerHTML = `<h1>${title}</h1>${html}<div class="acts"></div>${error ? `<p class="err" role="alert"></p>` : ''}`
+      if (error) main.querySelector('.err').textContent = error
+      for (const [label, fn, primary] of actions) {
+        const b = document.createElement('button')
+        b.textContent = label
+        if (primary) b.className = 'primary'
+        b.onclick = fn
+        main.querySelector('.acts').append(b)
+      }
+    }
+
+    // Re-checks every few seconds while the person installs or opens Docker.
+    function poll() { clearTimeout(waiting); waiting = setTimeout(check, 3000) }
+
+    async function check() {
+      const s = await invoke('docker_status')
+      if (s === 'missing') {
+        show('Install Docker Desktop',
+          `<p>Henchly runs its database and the bot's browser in Docker, so the bot never touches your own browser or files.</p>
+           <p>Docker Desktop is free for personal use. Its installer asks you to accept Docker's license and for your password. Henchly continues on its own once Docker is running.</p>`,
+          [['Download Docker Desktop', () => invoke('open_docker_download'), true], ['Check again', check]])
+        return poll()
+      }
+      if (s === 'stopped') {
+        show('Start Docker Desktop', `<p>Docker is installed but not running. Open it and Henchly continues on its own.</p>`,
+          [['Open Docker Desktop', () => invoke('start_docker').catch((e) => show('Start Docker Desktop', '<p>Open Docker Desktop from your Applications.</p>', [['Check again', check, true]], String(e))), true], ['Check again', check]])
+        return poll()
+      }
+      start()
+    }
+
+    async function start() {
+      show('Starting Henchly', `<p><span class="spin" aria-hidden="true"></span>Starting the database and the bot's browser. The first start downloads and builds them, which can take a few minutes.</p>`)
+      try {
+        location.href = await invoke('start_henchly')
+      } catch (e) {
+        show('Henchly could not start', '<p>Check that Docker Desktop is running, then try again.</p>', [['Try again', check, true]], String(e))
+      }
+    }
+
+    check()
+  </script>
+</body>
+</html>

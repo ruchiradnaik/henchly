@@ -1,0 +1,18 @@
+{
+  "name": "@henchly/desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bundle": "node build.mjs",
+    "dev": "node build.mjs && tauri dev",
+    "build": "node build.mjs && tauri build"
+  },
+  "dependencies": {
+    "@henchly/server": "workspace:*",
+    "@henchly/worker": "workspace:*"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "esbuild": "^0.28.2"
+  }
+}

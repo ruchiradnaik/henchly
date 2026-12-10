@@ -30,7 +30,6 @@ services:
       <<: *env
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:5173}
-      HENCHLY_ALLOWED_EMAILS: ${HENCHLY_ALLOWED_EMAILS:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
@@ -69,7 +68,7 @@ services:
     networks: [internal]
     depends_on: [api]
 
-  # One cloud computer. shortcut: single sandbox for the single Phase 1 user; one container per user comes with multi-user (Phase 2).
+  # One cloud computer for the install's one owner. A sandbox per user comes only if multiple users per install ever lands.
   sandbox:
     build: ./sandbox
     restart: unless-stopped

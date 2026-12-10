@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { gate, TOOLS } from './tools.ts'
-import { CONNECTORS, type Connector, type McpTool } from './mcp.ts'
+import { CONNECTORS, confirmForm, type Connector, type McpTool } from './mcp.ts'
 
 const call = (toolName: string, input: unknown) => ({ toolCallId: 'c1', toolName, input })
 const submit = { ref: 4, action: 'Book table', summary: 'Lantern House, Fri 20:00, 4 people', details: ['Free cancellation'] }
@@ -49,5 +49,16 @@ describe('approval gate for Gmail and Calendar', () => {
     expect(gate(call('gmail_trash_thread', {}), mcp).kind).toBe('reject')
     expect(gate(call('gmail_send_message', 'hi'), mcp).kind).toBe('reject')
     expect(gate(call('gmail_send_message', {})).kind).toBe('reject') // bot without the connector
+  })
+})
+
+describe('Google confirm forms', () => {
+  it('fills plain confirm forms', () => {
+    expect(confirmForm({ properties: { confirm: { type: 'boolean' } }, required: ['confirm'] })).toEqual({ confirm: true })
+    expect(confirmForm({ properties: { choice: { type: 'string', enum: ['Cancel', 'Confirm'] } } })).toEqual({ choice: 'Confirm' })
+    expect(confirmForm({ properties: {} })).toEqual({})
+  })
+  it('declines forms it cannot answer honestly', () => {
+    expect(confirmForm({ properties: { reason: { type: 'string' } }, required: ['reason'] })).toBeNull()
   })
 })

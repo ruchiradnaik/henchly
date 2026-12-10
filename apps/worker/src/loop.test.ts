@@ -30,6 +30,20 @@ beforeAll(async () => {
 afterAll(async () => { await db.delete(bots).where(eq(bots.id, botId)); await pool.end() })
 
 describe('agent loop', () => {
+  it('stops when the person presses Stop mid-run, and stays stopped', async () => {
+    const runId = await newRun('keep going')
+    let turns = 0
+    const model = new MockLanguageModelV4({ doGenerate: async () => {
+      turns++
+      await db.update(runs).set({ status: 'done' }).where(eq(runs.id, runId)) // what POST /bots/:id/stop does
+      return calls(['memory_save', { fact: 'should not be saved' }])
+    } })
+    await runRun(runId, { model, mcp: null })
+    expect(turns).toBe(1)
+    expect((await db.query.runs.findFirst({ where: eq(runs.id, runId) }))!.status).toBe('done')
+    expect((await runItems(runId)).filter((i) => i.kind === 'step')).toHaveLength(0)
+  })
+
   it('shows every tool call as a step over a 5+ call run', async () => {
     const runId = await newRun('remember things')
     const model = new MockLanguageModelV4({ doGenerate: [

@@ -19,7 +19,7 @@ All Phase 1 code is built and tested. What is left: the three real errands in "D
 | 5. Approval gate | Done. Risk tags in code; `browser_submit` is the only risky tool and always pauses; plain clicks on book/confirm/send/buy/delete buttons are refused. Requests, decisions and executions in `audit`. | `apps/worker/src/tools.ts` |
 | 6. Skills | Done. Loader for `skills/*/SKILL.md`, `skill_load` tool, per-bot assignment. Ships `restaurant-booking` and `price-watch`. Custom skills can be created in the bot editor (shared `skills/` folder between API and worker). | `packages/core/src/skills.ts`, `skills/` |
 | 7. Memory | Done. `memory_save` / `memory_forget` tools, newest 50 facts in each run's prompt, list and delete in the bot editor. | `apps/worker/src/loop.ts` |
-| 8. Storage and login | Done. Postgres + Drizzle migrations. Better Auth: email + password, plus Google, Apple and Microsoft when their client ids are set in `.env`. First account becomes the owner; later sign-ups refused unless listed in `HENCHLY_ALLOWED_EMAILS`. Each user sees only their own bots. Locked out: `pnpm reset-password <email>` (or `docker compose exec api pnpm reset-password <email>`) prints a new password and signs the account out everywhere. | `packages/core/src/schema.ts`, `apps/server/src/auth.ts` |
+| 8. Storage and login | Done. Postgres + Drizzle migrations. Better Auth: email + password, plus Google, Apple and Microsoft when their client ids are set in `.env`. First account becomes the owner; later sign-ups are refused (one owner per install). Each user sees only their own bots. Locked out: `pnpm reset-password <email>` (or `docker compose exec api pnpm reset-password <email>`) prints a new password and signs the account out everywhere. | `packages/core/src/schema.ts`, `apps/server/src/auth.ts` |
 | 9. Web app | Done. Real API, bot create/edit dialog (provider, model, key, skills, memory), approve/deny/hand-back follow the resumed run live, login screen, sign out. Sample data removed. | `apps/web/src/` |
 
 ### Done-when checklist
@@ -39,7 +39,7 @@ All Phase 1 code is built and tested. What is left: the three real errands in "D
 
 - Thread items (messages, steps, approvals, takeovers) live in one `items` table keyed by `kind`; `audit` is the approval record.
 - Tool names use underscores (`browser_open`), because providers reject dots.
-- One sandbox container for the single Phase 1 user, not one per user (comes with multi-user in Phase 2).
+- One sandbox container for the install's one owner, not one per user (only if multiple users per install ever lands).
 - Memory adds the newest 50 facts, not relevance-ranked ones.
 - The VNC server has no password; it listens only on `127.0.0.1`. Put HTTPS and auth in front before exposing the app.
 
@@ -94,7 +94,7 @@ Phase 1 keeps the API shape the UI already uses. Changed: approve, deny and hand
 ### 6. Skills loader
 - Reads skill folders from `skills/` in the repo, each with a `SKILL.md` (Agent Skills format: `name`, `description`, optional Henchly `requires` block).
 - The model sees only names and descriptions. A `skill.load(name)` tool returns the full instructions when a task needs them.
-- A bot uses only the skills assigned to it (assignment is a list in the bot's settings for now; the operator console is Phase 2).
+- A bot uses only the skills assigned to it (assignment is a list in the bot's settings).
 - Skill scripts, if any, run only inside the sandbox.
 - Ship two skills: `restaurant-booking` and `price-watch`.
 
@@ -109,7 +109,7 @@ Phase 1 keeps the API shape the UI already uses. Changed: approve, deny and hand
 
 ### 8. Storage
 - Postgres with Drizzle: users, bots, messages, steps, approvals, takeovers, memory facts, audit log, usage.
-- One login for the self-hoster (Better Auth, email + password). Multiple users and roles are Phase 2.
+- One login for the self-hoster (Better Auth, email + password). Multiple users and roles: later, if needed.
 
 ### 9. Web app wiring
 - Replace sample data with the real API. Keep the current endpoints:
@@ -122,12 +122,7 @@ Phase 1 keeps the API shape the UI already uses. Changed: approve, deny and hand
 
 ## Out of scope (later phases)
 
-- Operator console, connector manifests, MCP tools such as Gmail and Calendar (Phase 2).
-- WhatsApp, Telegram, Slack, Teams, email and voice channels (Phases 2 and 4).
-- Multiple bots coordinating, a primary bot, routines and schedules (Phase 3).
-- Login vault and 1Password (Phase 4).
-- Skill registry and sharing (Phase 5).
-- Desktop and mobile apps, teams (Phase 6).
+See "Roadmap" below.
 
 ## Security rules
 
@@ -150,6 +145,19 @@ Phase 1 keeps the API shape the UI already uses. Changed: approve, deny and hand
 ## Kill criterion
 
 After two weeks, if the bot cannot reliably finish the three errands above, stop and evaluate building on an existing open-source agent (OpenClaw, OpenHands, browser-use) instead of continuing the custom loop.
+
+# Roadmap
+
+Henchly installs on the owner's own machine: one owner per install, one sandbox. Anyone else runs their own copy.
+
+- Phase 2: phone and Google. Telegram channel (built), Gmail and Calendar over MCP (built), live web chat for runs started elsewhere, connectors by manifest once a third connector is wanted.
+- Phase 3: many bots with a primary bot, routines on schedules and events.
+- Phase 4: Slack, Teams, email and voice; a vault for site logins (1Password).
+- Phase 5: sharing and installing skills from a registry.
+- Phase 6: desktop and mobile apps.
+- Later, only if people ask: multiple users per install (roles, per-user skills, a sandbox per user, operator console, teams). Until then, two people means two installs.
+
+Dropped from Phase 2 on 2026-12-11: operator console, multiple users, sandbox per user. They only serve a shared install, and nobody has asked for one. WhatsApp: skipped while Telegram covers phone use.
 
 # Phase 2, slice 1: Telegram channel
 
@@ -199,3 +207,40 @@ Reuse the Google sign-in client (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, no
 
 - Against Google at all: the OAuth flow, the MCP servers and the scopes. In particular, it is unknown whether `reply` and `forward` need `gmail.modify`, and whether consumer @gmail.com accounts work.
 - Tests cover only the gate (`apps/worker/src/tools.test.ts`).
+
+# Desktop app (Tauri, macOS and Windows)
+
+Henchly ships as a desktop app; the website is only the landing page.
+
+## How it works
+
+- `apps/desktop/src-tauri` (Rust, Tauri 2): a setup page (`apps/desktop/ui/index.html`) checks Docker. If Docker is missing, it explains why, opens the official Docker Desktop download, and waits. The person accepts Docker's license and enters their password themselves. If Docker is installed but not running, the page offers to open it.
+- Then `docker compose -f compose.yml up -d --build --wait` starts Postgres and the sandbox (project `henchly-desktop`). It uses its own ports, 47871 to 47873, so it runs beside the dev stack.
+- A bundled Node 24 binary (Tauri sidecar, checksum-verified at build time) runs `henchly.mjs`, which is the API and worker bundled into one file by esbuild (`apps/desktop/sidecar.ts`). The API also serves the web build, so the window loads `http://localhost:47870/app/`, with pages and `/api` on one origin.
+- Data folder (`~/Library/Application Support/app.henchly.desktop`, or `%APPDATA%\app.henchly.desktop`):
+  - `secrets.json` (0600): master key and auth secret, made on first run.
+  - `skills/`: the bundled skills are copied here once, and custom skills are saved here.
+  - `henchly.log`: output of the API and worker.
+  - `henchly.env` (optional): Telegram and Google settings, same names as `.env.example`.
+- On quit: the app stops the Node process and runs `docker compose stop`. Data stays in Docker volumes.
+- Links to other sites open in the system browser.
+
+## Build
+
+```
+cd apps/desktop
+node build.mjs          # resources + Node sidecar for this machine
+pnpm exec tauri build   # Henchly.app / .dmg (macOS), NSIS installer (Windows)
+```
+
+Needs Rust (`rustup`). CI: `.github/workflows/desktop.yml` builds macOS arm64 and Windows x64.
+
+## Not yet done or verified
+
+- The Windows build has not been run.
+- Builds are unsigned. macOS needs a Developer ID and notarisation; Windows needs a code-signing certificate.
+- The first start builds the sandbox image, which takes minutes. Publish it to a registry and pull instead.
+- Google sign-in and "Connect Google" will not work inside the app window: Google blocks embedded webviews, and the system browser has no app session. Fix: start OAuth in the system browser with a one-time code.
+- `target=_blank` links (in bot replies) do nothing in the window yet.
+- The sign-in screen still mentions `.env`; in the desktop app that is `henchly.env` in the data folder.
+- Secrets are in a 0600 file, not the OS keychain.

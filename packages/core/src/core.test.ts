@@ -45,7 +45,7 @@ describe('skill loader', () => {
   })
   it('loads the shipped skills', async () => {
     const skills = await loadSkills(fileURLToPath(new URL('../../../skills', import.meta.url)))
-    expect([...skills.keys()].sort()).toEqual(['price-watch', 'restaurant-booking'])
+    expect([...skills.keys()]).toEqual(expect.arrayContaining(['price-watch', 'restaurant-booking'])) // custom skills may sit beside them
     expect(skills.get('restaurant-booking')!.body).toContain('browser_submit')
   })
   it('returns empty for a missing folder', async () => {

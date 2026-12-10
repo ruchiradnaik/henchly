@@ -34,13 +34,36 @@ function Login() {
   const [form, setForm] = useState({ name: '', email: '', password: '' })
   const [error, setError] = useState(() => new URLSearchParams(location.search).get('error_description') ?? new URLSearchParams(location.search).get('error'))
   const [busy, setBusy] = useState(false)
+  const [desktop, setDesktop] = useState(false)
+  const [waiting, setWaiting] = useState<Provider | null>(null)
 
   useEffect(() => {
-    fetch('/api/login-options').then((r) => r.json()).then((o) => setProviders(o.providers ?? [])).catch(() => setError('Could not reach the Henchly server.'))
+    fetch('/api/login-options').then((r) => r.json()).then((o) => { setProviders(o.providers ?? []); setDesktop(!!o.desktop) }).catch(() => setError('Could not reach the Henchly server.'))
   }, [])
+
+  // Desktop app: sign-in runs in the system browser, then this window claims the session.
+  useEffect(() => {
+    if (!waiting) return
+    const nonce = sessionStorage.getItem('henchly_nonce')
+    const t0 = Date.now()
+    const timer = setInterval(async () => {
+      const r = await fetch(`/api/desktop/claim/${nonce}`, { method: 'POST' }).then((x) => x.json()).catch(() => ({ ready: false }))
+      if (r.ready) { clearInterval(timer); location.reload() }
+      else if (Date.now() - t0 > 10 * 60_000) { clearInterval(timer); setWaiting(null); setBusy(false); setError('Sign-in timed out. Try again.') }
+    }, 1500)
+    return () => clearInterval(timer)
+  }, [waiting])
 
   async function social(provider: Provider) {
     setBusy(true); setError(null)
+    if (desktop) {
+      const r = await fetch('/api/desktop/sign-in', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider }) }).then((x) => x.json()).catch(() => ({ error: 'Could not reach the Henchly server.' }))
+      if (r.error) { setError(r.error); setBusy(false); return }
+      sessionStorage.setItem('henchly_nonce', r.nonce)
+      setWaiting(provider)
+      location.assign(r.url) // the app opens this in the system browser
+      return
+    }
     const { error } = await authClient.signIn.social({ provider, callbackURL: '/app/', errorCallbackURL: '/app/' })
     if (error) { setError(error.message ?? 'Sign-in failed'); setBusy(false) }
   }
@@ -71,11 +94,17 @@ function Login() {
               </button>
             )
           })}
+          {waiting && (
+            <p className="login-setup" role="status">
+              Finish signing in with {LABEL[waiting]} in your browser. This window continues on its own.{' '}
+              <button type="button" className="login-switch" onClick={() => { setWaiting(null); setBusy(false) }}>Cancel</button>
+            </p>
+          )}
           {ALL.some((p) => !providers.includes(p)) && (
             <p className="login-setup" id="login-setup">
               To turn on {ALL.filter((p) => !providers.includes(p)).map((p) => LABEL[p]).join(', ')}, add the{' '}
               {ALL.filter((p) => !providers.includes(p)).map((p) => <code key={p}>{ENV[p]}CLIENT_*</code>).reduce<React.ReactNode[]>((a, c, i) => (i ? [...a, ', ', c] : [c]), [])}{' '}
-              keys to <code>.env</code> (see <code>.env.example</code>) and restart the server.
+              keys to {desktop ? <><code>henchly.env</code> in Henchly's data folder and restart Henchly.</> : <><code>.env</code> (see <code>.env.example</code>) and restart the server.</>}
             </p>
           )}
         </div>

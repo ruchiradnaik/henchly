@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, X } from 'lucide-react'
-import { createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, type Bot, type BotInput, type Provider } from './api'
+import { connectGoogleTicket, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, type Bot, type BotInput, type Provider } from './api'
 import { avatarSVG, kindOf, KINDS } from './avatar'
 
 const PROVIDERS: { id: Provider; label: string; model: string }[] = [
@@ -23,6 +23,7 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
   const [apiKey, setApiKey] = useState('')
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([])
   const [google, setGoogle] = useState<{ available: boolean; connected: boolean } | null>(null)
+  const [desktop, setDesktop] = useState(false)
   const [facts, setFacts] = useState<{ id: number; fact: string }[]>([])
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -32,8 +33,11 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
   useEffect(() => {
     ref.current?.showModal()
     getSkills().then(setSkills).catch(() => {})
-    getConnections().then((c) => setGoogle(c.google)).catch(() => {})
+    const loadConnections = () => getConnections().then((c) => { setGoogle(c.google); setDesktop(c.desktop) }).catch(() => {})
+    loadConnections()
+    window.addEventListener('focus', loadConnections) // back from the browser after connecting Google
     if (bot) getMemory(bot.id).then(setFacts).catch(() => {})
+    return () => window.removeEventListener('focus', loadConnections)
   }, [bot])
 
   const set = <K extends keyof BotInput>(k: K, v: BotInput[K]) => setF((o) => ({ ...o, [k]: v }))
@@ -175,8 +179,13 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
                 </div>
               </>
             ) : (
-              <div className="ed-row ed-fact"><span className="muted small">Connect your Google account to let bots use Gmail and Calendar. Save your changes first: this leaves the page.</span>
-                <a className="btn ghost" href="/api/connect/google">Connect Google</a>
+              <div className="ed-row ed-fact">
+                <span className="muted small">{desktop
+                  ? 'Connect your Google account to let bots use Gmail and Calendar. Google opens in your browser; come back here when it says connected.'
+                  : 'Connect your Google account to let bots use Gmail and Calendar. Save your changes first: this leaves the page.'}</span>
+                {desktop
+                  ? <button type="button" className="btn ghost" onClick={() => connectGoogleTicket().then((t) => location.assign(t.url)).catch((e) => setMsg({ ok: false, text: (e as Error).message }))}>Connect Google</button>
+                  : <a className="btn ghost" href="/api/connect/google">Connect Google</a>}
               </div>
             )}
           </section>

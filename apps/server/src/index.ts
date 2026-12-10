@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { serve } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -10,13 +11,13 @@ import { PgBoss } from 'pg-boss'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
   db, pool, migrateDb, bots, items, runs, memory, audit, connections, encryptSecret, decryptSecret, loadSkills, createSkill,
-  CHANNEL, JOB_RUN, JOB_KEY_TEST, type BusEvent, type Provider,
+  CHANNEL, JOB_RUN, JOB_KEY_TEST, publish, type BusEvent, type Provider,
 } from '@henchly/core'
 import { startTelegram, forward } from './telegram.ts'
 
 const DB_URL = process.env.DATABASE_URL ?? 'postgres://botyard:botyard@localhost:5432/botyard'
 const PROVIDERS: Provider[] = ['anthropic', 'openai', 'google', 'xai', 'openrouter', 'ollama']
-const SKILLS_DIR = fileURLToPath(new URL('../../../skills', import.meta.url))
+const SKILLS_DIR = process.env.HENCHLY_SKILLS_DIR ?? fileURLToPath(new URL('../../../skills', import.meta.url))
 await migrateDb()
 const { auth, enabledProviders } = await import('./auth.ts') // after migrations, so its tables exist
 
@@ -35,7 +36,100 @@ listener.on('notification', (n) => { const e = JSON.parse(n.payload ?? '{}') as 
 const app = new Hono<{ Variables: { userId: string } }>().basePath('/api')
 
 app.on(['GET', 'POST'], '/auth/*', (c) => auth.handler(c.req.raw))
-app.get('/login-options', (c) => c.json({ providers: enabledProviders, emailPassword: true }))
+app.get('/login-options', (c) => c.json({ providers: enabledProviders, emailPassword: true, desktop: DESKTOP }))
+
+// Desktop app: Google refuses sign-in inside embedded app windows, so the app opens /api/desktop/browser/* pages
+// in the system browser. The browser does the OAuth round trip; the app then claims the session with a one-time nonce.
+const DESKTOP = !!process.env.HENCHLY_DESKTOP
+const TTL = 10 * 60_000
+const handoffs = new Map<string, { at: number; provider: string; cookie?: string }>()
+const tickets = new Map<string, { at: number; userId: string }>()
+const gStates = new Map<string, { at: number; userId: string }>()
+function live<T extends { at: number }>(m: Map<string, T>, k: string | undefined) {
+  const v = k ? m.get(k) : undefined
+  if (v && Date.now() - v.at < TTL) return v
+  if (k) m.delete(k)
+}
+const esc = (t: string) => t.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
+const page = (c: Context, title: string, text: string) => c.html(`<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Henchly</title>
+<body style="font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0"><main style="max-width:420px;padding:24px"><h1 style="font-size:22px;margin:0 0 8px">${esc(title)}</h1><p style="margin:0;opacity:.75">${esc(text)}</p></main>`)
+const sessionCookie = async () => (await auth.$context).authCookies.sessionToken.name
+
+app.post('/desktop/sign-in', async (c) => {
+  const { provider } = await body<{ provider?: string }>(c)
+  if (!DESKTOP || !provider || !enabledProviders.includes(provider)) return c.json({ error: 'This sign-in option is not set up' }, 400)
+  const nonce = randomUUID()
+  handoffs.set(nonce, { at: Date.now(), provider })
+  return c.json({ nonce, url: `${APP_BASE}/api/desktop/browser/sign-in/${nonce}` })
+})
+
+app.get('/desktop/browser/sign-in/:nonce', async (c) => {
+  const nonce = c.req.param('nonce')
+  const h = live(handoffs, nonce)
+  if (!h) return page(c, 'This link expired', 'Start again from the Henchly app.')
+  const res = await auth.api.signInSocial({
+    body: { provider: h.provider as 'google', callbackURL: `/api/desktop/browser/signed-in/${nonce}`, errorCallbackURL: '/api/desktop/browser/failed', disableRedirect: true },
+    headers: c.req.raw.headers, asResponse: true,
+  })
+  const { url } = (await res.json().catch(() => ({}))) as { url?: string }
+  if (!url) return page(c, 'Sign-in failed', 'Return to the Henchly app and try again.')
+  const r = c.redirect(url)
+  for (const ck of res.headers.getSetCookie()) r.headers.append('set-cookie', ck) // OAuth state cookie, needed by the callback in this browser
+  return r
+})
+
+app.get('/desktop/browser/signed-in/:nonce', async (c) => {
+  const h = live(handoffs, c.req.param('nonce'))
+  const s = await auth.api.getSession({ headers: c.req.raw.headers })
+  const token = getCookie(c, await sessionCookie())
+  if (!h || !s || !token) return page(c, 'Sign-in failed', 'Return to the Henchly app and try again.')
+  h.cookie = token
+  return page(c, 'You are signed in', 'Close this tab and go back to the Henchly app.')
+})
+
+app.get('/desktop/browser/failed', (c) => page(c, 'Sign-in failed', c.req.query('error_description') ?? c.req.query('error') ?? 'Return to the Henchly app and try again.'))
+
+// The app polls this until the browser has finished. One use only.
+app.post('/desktop/claim/:nonce', async (c) => {
+  const nonce = c.req.param('nonce')
+  const h = live(handoffs, nonce)
+  if (!h?.cookie) return c.json({ ready: false })
+  handoffs.delete(nonce)
+  setCookie(c, await sessionCookie(), h.cookie, { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 7 * 86400 })
+  return c.json({ ready: true })
+})
+
+// Connect Google from the desktop app: the app gets a one-use ticket, then opens this page in the system browser.
+app.get('/desktop/browser/connect-google/:ticket', (c) => {
+  const t = live(tickets, c.req.param('ticket'))
+  if (!t) return page(c, 'This link expired', 'Start again from the Henchly app.')
+  tickets.delete(c.req.param('ticket'))
+  return googleConsent(c, t.userId)
+})
+
+// Google's redirect back. The state ties it to the person who started it, so it needs no session (the browser may have none).
+app.get('/connect/google/callback', async (c) => {
+  const back = (result: 'connected' | 'denied' | 'failed') => DESKTOP
+    ? page(c, result === 'connected' ? 'Google is connected' : 'Google was not connected', result === 'connected' ? 'Close this tab and go back to the Henchly app.' : 'Return to the Henchly app and try again.')
+    : c.redirect(`${APP_BASE}/app/?google=${result}`)
+  const cookieState = getCookie(c, 'henchly_google_state')
+  deleteCookie(c, 'henchly_google_state', { path: '/api' })
+  const st = live(gStates, c.req.query('state'))
+  gStates.delete(c.req.query('state') ?? '')
+  if (!st || cookieState !== c.req.query('state')) return back('failed')
+  const code = c.req.query('code')
+  if (!code) return back(c.req.query('error') === 'access_denied' ? 'denied' : 'failed')
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: G_REDIRECT, client_id: G.id ?? '', client_secret: G.secret ?? '' }),
+  })
+  const tok = (await res.json()) as { refresh_token?: string; scope?: string; error?: string }
+  if (!tok.refresh_token) { console.error(`google connect failed: ${tok.error ?? res.status}`); return back('failed') }
+  const row = { userId: st.userId, provider: 'google' as const, refreshEnc: encryptSecret(tok.refresh_token), scopes: tok.scope ?? '' }
+  await db.insert(connections).values(row).onConflictDoUpdate({ target: [connections.userId, connections.provider], set: { refreshEnc: row.refreshEnc, scopes: row.scopes } })
+  await db.insert(audit).values({ botId: '', action: 'google-connected', detail: { userId: row.userId, scopes: row.scopes } })
+  return back('connected')
+})
 
 // Everything else needs a signed-in user, and only sees that user's bots.
 app.use('*', async (c, next) => {
@@ -108,7 +202,7 @@ app.patch('/bots/:id', async (c) => {
 
 app.get('/skills', async (c) => c.json([...(await loadSkills(SKILLS_DIR)).values()].map(({ name, description }) => ({ name, description }))))
 
-// A custom skill from the bot editor. shortcut: skills are shared by everyone on this server; per-user skills come with multi-user (Phase 2).
+// A custom skill from the bot editor. Saved in the shared skills/ folder; the install has one owner.
 app.post('/skills', async (c) => {
   const b = await c.req.json<{ name?: unknown; description?: unknown; instructions?: unknown }>().catch(() => ({}) as Record<string, unknown>)
   if (typeof b.name !== 'string' || typeof b.description !== 'string' || typeof b.instructions !== 'string') return c.json({ error: 'Name, description and instructions are required' }, 400)
@@ -128,34 +222,25 @@ const G_SCOPES = ['gmail.readonly', 'gmail.compose', 'calendar.calendarlist.read
 
 app.get('/connections', async (c) => {
   const row = await db.query.connections.findFirst({ where: and(eq(connections.userId, c.get('userId')), eq(connections.provider, 'google')) })
-  return c.json({ google: { available: !!(G.id && G.secret), connected: !!row } })
+  return c.json({ google: { available: !!(G.id && G.secret), connected: !!row }, desktop: DESKTOP })
 })
 
-app.get('/connect/google', (c) => {
-  if (!G.id || !G.secret) return c.json({ error: 'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env first' }, 400)
+// Sends the browser to Google's consent page. The state is single-use, kept here with the person's id, and also set as a cookie in this browser.
+function googleConsent(c: Context, userId: string) {
+  if (!G.id || !G.secret) return page(c, 'Google is not set up', 'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the settings file and restart Henchly.')
   const state = randomUUID()
-  setCookie(c, 'henchly_google_state', state, { httpOnly: true, sameSite: 'Lax', path: '/api/connect', maxAge: 600, secure: APP_BASE.startsWith('https') })
+  gStates.set(state, { at: Date.now(), userId })
+  setCookie(c, 'henchly_google_state', state, { httpOnly: true, sameSite: 'Lax', path: '/api', maxAge: 600, secure: APP_BASE.startsWith('https') })
   const q = new URLSearchParams({ client_id: G.id, redirect_uri: G_REDIRECT, response_type: 'code', scope: G_SCOPES.join(' '), access_type: 'offline', prompt: 'consent', state })
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`)
-})
+}
 
-app.get('/connect/google/callback', async (c) => {
-  const back = (result: string) => c.redirect(`${APP_BASE}/app/?google=${result}`)
-  const state = getCookie(c, 'henchly_google_state')
-  deleteCookie(c, 'henchly_google_state', { path: '/api/connect' })
-  if (!state || c.req.query('state') !== state) return back('failed')
-  const code = c.req.query('code')
-  if (!code) return back(c.req.query('error') === 'access_denied' ? 'denied' : 'failed')
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: G_REDIRECT, client_id: G.id ?? '', client_secret: G.secret ?? '' }),
-  })
-  const tok = (await res.json()) as { refresh_token?: string; scope?: string; error?: string }
-  if (!tok.refresh_token) { console.error(`google connect failed: ${tok.error ?? res.status}`); return back('failed') }
-  const row = { userId: c.get('userId'), provider: 'google' as const, refreshEnc: encryptSecret(tok.refresh_token), scopes: tok.scope ?? '' }
-  await db.insert(connections).values(row).onConflictDoUpdate({ target: [connections.userId, connections.provider], set: { refreshEnc: row.refreshEnc, scopes: row.scopes } })
-  await db.insert(audit).values({ botId: '', action: 'google-connected', detail: { userId: row.userId, scopes: row.scopes } })
-  return back('connected')
+app.get('/connect/google', (c) => googleConsent(c, c.get('userId')))
+
+app.post('/connect/google/ticket', (c) => {
+  const t = randomUUID()
+  tickets.set(t, { at: Date.now(), userId: c.get('userId') })
+  return c.json({ url: `${APP_BASE}/api/desktop/browser/connect-google/${t}` })
 })
 
 // Disconnect: forget the token and ask Google to revoke it (best effort).
@@ -288,6 +373,24 @@ app.post('/approvals/:id', async (c) => {
 
 app.post('/takeovers/:id/hand-back', (c) => decideCard(c, 'takeover', 'done'))
 
+// Stops the bot's active run. Open cards close (approvals count as denied), so nothing waits on the person any more.
+// The worker sees the run as done before its next step and stops there.
+app.post('/bots/:id/stop', async (c) => {
+  const botId = c.req.param('id')
+  if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
+  const stopped = await db.update(runs).set({ status: 'done', pending: null, error: 'Stopped by the person', updatedAt: new Date() })
+    .where(and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE]))).returning({ id: runs.id })
+  if (!stopped.length) return c.json({ stopped: 0 })
+  const ids = stopped.map((r) => r.id)
+  await db.update(items).set({ data: sql`jsonb_set(${items.data}, '{status}', to_jsonb((case when ${items.kind} = 'approval' then 'denied' else 'done' end)::text))` })
+    .where(and(inArray(items.runId, ids), inArray(items.kind, ['approval', 'takeover']), sql`${items.data}->>'status' = 'pending'`))
+  const itemId = newId('b')
+  await db.insert(items).values({ id: itemId, botId, runId: ids[0], kind: 'bot', data: { kind: 'bot', id: itemId, text: 'Stopped. Tell me if you want me to try again.', time: hhmm() } })
+  await db.insert(audit).values(ids.map((runId) => ({ botId, runId, action: 'run-stopped', detail: {} })))
+  await publish({ botId, event: 'done' }) // ends any open chat stream for this bot
+  return c.json({ stopped: ids.length })
+})
+
 startTelegram({
   startRun: async (userId, botId, text) => {
     const r = await newRun(userId, botId, text)
@@ -304,5 +407,12 @@ startTelegram({
 })
 
 const port = Number(process.env.API_PORT ?? 8787)
-serve({ fetch: app.fetch, port }, () => console.log(`api on http://localhost:${port}`))
+// Desktop app: the API also serves the built web app, so pages and /api share one origin (cookies, OAuth callbacks).
+const WEB_DIST = process.env.HENCHLY_WEB_DIST
+const root = new Hono().route('/', app)
+if (WEB_DIST) {
+  root.get('/', (c) => c.redirect('/app/'))
+  root.use('/*', serveStatic({ root: WEB_DIST }))
+}
+serve({ fetch: root.fetch, port, ...(process.env.API_HOST && { hostname: process.env.API_HOST }) }, () => console.log(`api on http://localhost:${port}`))
 process.on('SIGTERM', () => { boss.stop().finally(() => pool.end()).finally(() => process.exit(0)) })

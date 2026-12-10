@@ -7,7 +7,6 @@ const env = process.env
 // Bots made before login existed belong to this placeholder; the first real account claims them.
 const LEGACY_OWNER = 'owner'
 const baseURL = env.BETTER_AUTH_URL ?? 'http://localhost:5173'
-const allowed = (env.HENCHLY_ALLOWED_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)
 
 // A provider is on only when its client id and secret are set.
 const socialProviders = {
@@ -34,14 +33,12 @@ export const auth = betterAuth({
   socialProviders,
   user: {
     modelName: 'users',
-    // One self-hoster in Phase 1: the first account becomes the owner, later sign-ups are refused
-    // unless HENCHLY_ALLOWED_EMAILS lists them.
-    async validateUserInfo({ user, source }) {
+    // One owner per install: the first account becomes the owner and later sign-ups are refused.
+    // Everyone else runs their own Henchly. Multiple users per install is a later phase, if needed.
+    async validateUserInfo({ source }) {
       if (source.action !== 'create-user') return
-      const email = String(user.email ?? '').toLowerCase()
-      if (allowed.length) return allowed.includes(email) ? undefined : { error: 'not_allowed', errorDescription: 'This email is not allowed to sign in here.' }
       const [row] = await db.select({ n: count() }).from(users).where(ne(users.id, LEGACY_OWNER))
-      if (row!.n > 0) return { error: 'signups_closed', errorDescription: 'This Henchly already has an owner. Ask them to add your email to HENCHLY_ALLOWED_EMAILS.' }
+      if (row!.n > 0) return { error: 'signups_closed', errorDescription: 'This Henchly already has an owner. Run your own Henchly to get your own bots.' }
     },
   },
   databaseHooks: {
