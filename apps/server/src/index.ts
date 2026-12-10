@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { serve } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +17,7 @@ import { startTelegram, forward } from './telegram.ts'
 
 const DB_URL = process.env.DATABASE_URL ?? 'postgres://botyard:botyard@localhost:5432/botyard'
 const PROVIDERS: Provider[] = ['anthropic', 'openai', 'google', 'xai', 'openrouter', 'ollama']
-const SKILLS_DIR = fileURLToPath(new URL('../../../skills', import.meta.url))
+const SKILLS_DIR = process.env.HENCHLY_SKILLS_DIR ?? fileURLToPath(new URL('../../../skills', import.meta.url))
 await migrateDb()
 const { auth, enabledProviders } = await import('./auth.ts') // after migrations, so its tables exist
 
@@ -108,7 +109,7 @@ app.patch('/bots/:id', async (c) => {
 
 app.get('/skills', async (c) => c.json([...(await loadSkills(SKILLS_DIR)).values()].map(({ name, description }) => ({ name, description }))))
 
-// A custom skill from the bot editor. shortcut: skills are shared by everyone on this server; per-user skills come with multi-user (Phase 2).
+// A custom skill from the bot editor. Saved in the shared skills/ folder; the install has one owner.
 app.post('/skills', async (c) => {
   const b = await c.req.json<{ name?: unknown; description?: unknown; instructions?: unknown }>().catch(() => ({}) as Record<string, unknown>)
   if (typeof b.name !== 'string' || typeof b.description !== 'string' || typeof b.instructions !== 'string') return c.json({ error: 'Name, description and instructions are required' }, 400)
@@ -304,5 +305,12 @@ startTelegram({
 })
 
 const port = Number(process.env.API_PORT ?? 8787)
-serve({ fetch: app.fetch, port }, () => console.log(`api on http://localhost:${port}`))
+// Desktop app: the API also serves the built web app, so pages and /api share one origin (cookies, OAuth callbacks).
+const WEB_DIST = process.env.HENCHLY_WEB_DIST
+const root = new Hono().route('/', app)
+if (WEB_DIST) {
+  root.get('/', (c) => c.redirect('/app/'))
+  root.use('/*', serveStatic({ root: WEB_DIST }))
+}
+serve({ fetch: root.fetch, port, ...(process.env.API_HOST && { hostname: process.env.API_HOST }) }, () => console.log(`api on http://localhost:${port}`))
 process.on('SIGTERM', () => { boss.stop().finally(() => pool.end()).finally(() => process.exit(0)) })

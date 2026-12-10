@@ -1,3 +1,4 @@
+import Markdown from 'react-markdown'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { ArrowUp, Brain, Check, FileText, Globe, Loader, Mail, Menu, MonitorUp, Moon, Plus, Settings, Sun, X, LogOut } from 'lucide-react'
 import { currentTheme, toggleTheme } from './theme'
@@ -260,7 +261,8 @@ function Row({ item, onDecide, onOpenScreen }: {
   if (item.kind === 'bot')
     return (
       <li className="msg bot">
-        <p>{item.text}</p>
+        {/* Markdown from the model. react-markdown renders no raw HTML, so page text echoed by the model cannot inject markup. */}
+        <div className="bubble"><Markdown components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a> }}>{item.text}</Markdown></div>
         <p className="msg-meta"><time>{item.time}</time>{item.skill && <span className="skill">{item.skill}</span>}</p>
       </li>
     )

@@ -9,7 +9,7 @@ import { openMcp, type Mcp } from './mcp.ts'
 
 export const LIMITS = { steps: Number(process.env.RUN_STEP_LIMIT ?? 30), ms: Number(process.env.RUN_TIME_LIMIT_MS ?? 10 * 60_000) }
 const SANDBOX = process.env.SANDBOX_URL ?? 'http://localhost:7070'
-const SKILLS_DIR = fileURLToPath(new URL('../../../skills', import.meta.url))
+const SKILLS_DIR = process.env.HENCHLY_SKILLS_DIR ?? fileURLToPath(new URL('../../../skills', import.meta.url))
 
 type Bot = typeof bots.$inferSelect
 // A paused run: `waiting` is the call the person must decide on (null when a page itself needed the person).
@@ -125,6 +125,7 @@ async function systemPrompt(ctx: Ctx) {
     '- Any click that sends, books, buys, posts or deletes must use browser_submit, which asks the person first. Sending email and changing the calendar also wait for the person. Never say something is done before it is approved and done.',
     '- Never enter payment or bank details. For logins, verification codes, CAPTCHAs or payment, call request_takeover.',
     '- Save lasting facts about the person with memory_save. Never save passwords or codes.',
+    '- Stay in scope: help only with your job and your skills, plus questions about yourself and what you remember. For anything else, do not do the task and use no tools; say in one sentence that it is not your job, and suggest asking another bot or adding a skill for it.',
     '- Reply in short, plain sentences.',
     skills.length ? `Your skills (call skill_load before following one):\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : 'You have no skills assigned.',
     facts.length ? `What you remember about the person (id: fact):\n${facts.map((f) => `- ${f.id}: ${f.fact}`).join('\n')}` : 'You do not remember anything about the person yet.',

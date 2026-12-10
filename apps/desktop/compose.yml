@@ -1,0 +1,24 @@
+# Docker part of the desktop app: the database and the sandbox browser. The API and worker run in the app itself.
+# Ports differ from the dev stack (docker-compose.yml) so both can run at once. Keep them in step with src-tauri/src/main.rs and build.mjs.
+name: henchly-desktop
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment: { POSTGRES_USER: botyard, POSTGRES_PASSWORD: botyard, POSTGRES_DB: botyard }
+    ports: ["127.0.0.1:47873:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "botyard"], interval: 2s, retries: 30 }
+
+  # shortcut: built on first start (several minutes); publish the image to a registry and pull it once the repo is public.
+  sandbox:
+    build: ./sandbox
+    restart: unless-stopped
+    shm_size: 1gb
+    ports:
+      - "127.0.0.1:47871:7070" # tool server, for the worker
+      - "127.0.0.1:47872:6080" # noVNC, shown in the app
+    volumes: [profile:/profile, workspace:/workspace]
+
+volumes: { pgdata: {}, profile: {}, workspace: {} }

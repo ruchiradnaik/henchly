@@ -27,7 +27,7 @@ const CHATS = parseChats(process.env.TELEGRAM_CHATS)
 
 // What a thread item looks like on the phone. Steps and decided cards are not sent.
 export function render(botName: string, d: Record<string, any>): { text: string; buttons?: Button[] } | null {
-  if (d.kind === 'bot') return { text: `${botName}: ${d.text}` }
+  if (d.kind === 'bot') return { text: `${botName}: ${String(d.text).replace(/\*\*|__/g, '')}` } // plain text: drop Markdown bold markers
   if (d.status !== 'pending') return null
   if (d.kind === 'approval') return {
     text: [`${botName} needs your OK: ${d.action ?? 'action'}`, d.summary, ...((d.details as string[] | undefined) ?? []).map((x) => `- ${x}`)].filter(Boolean).join('\n'),

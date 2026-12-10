@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The local setup page only. The app pages on localhost get no Tauri access.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
