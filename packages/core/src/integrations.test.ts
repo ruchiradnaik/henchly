@@ -13,5 +13,8 @@ describe('Composio and sign-in helpers', () => {
   it('finds a Claude token in terminal output', () => {
     const out = stripAnsi('\x1b[32mYour token:\x1b[0m sk-ant-oat01-abcDEF_123-xyzxyzxyzxyzxyz\r\n')
     expect(out.match(CLAUDE_TOKEN_RE)?.[0]).toBe('sk-ant-oat01-abcDEF_123-xyzxyzxyzxyzxyz')
+    // Ink switches charsets mid-line (seen in claude setup-token output); the token must still be found whole.
+    const ink = stripAnsi('\x1b(B\x0fsk-ant-oat01-abc\x1b(B\x0fDEF_123-xyzxyzxyzxyzxyz\x1b[39m\r\n')
+    expect(ink.match(CLAUDE_TOKEN_RE)?.[0]).toBe('sk-ant-oat01-abcDEF_123-xyzxyzxyzxyzxyz')
   })
 })

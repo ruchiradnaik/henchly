@@ -26,14 +26,14 @@ export function startSignIn(agent: Agent, onToken?: (token: string) => void): Jo
   const script = process.platform === 'darwin' ? 'script -q /dev/null sh -c "$HENCHLY_TTY"' : 'script -qfec "$HENCHLY_TTY" /dev/null'
   const sh = `set -o pipefail 2>/dev/null; d=$(mktemp -d) || exit 1; exec 3<&0; { cat <&3 & echo $! >"$d/c"; wait; } | { ${script} 2>&1 | cat; s=$?; kill $(cat "$d/c") 2>/dev/null; rm -rf "$d"; exit $s; }`
   let p: ChildProcess
-  if (process.platform !== 'win32') p = spawn('sh', ['-c', sh], { env })
+  if (process.platform !== 'win32') p = spawn('sh', ['-c', sh], { env, detached: true }) // own process group, so stop() ends script and the CLI too
   else p = spawn(bin, ARGS[agent], { env, shell: /\.cmd$/i.test(bin) }) // Windows: no terminal; COLUMNS keeps lines wide
   let raw = ''
   let saved = false
   const job: Job = {
     running: true, code: null, lines: [],
     send: (text) => { p.stdin?.write(`${text}\r`) },
-    stop: () => { p.kill() },
+    stop: () => { try { if (process.platform !== 'win32' && p.pid) process.kill(-p.pid); else p.kill() } catch { /* already gone */ } },
   }
   const onData = (d: Buffer) => {
     raw = (raw + d.toString()).slice(-200_000)
@@ -45,7 +45,11 @@ export function startSignIn(agent: Agent, onToken?: (token: string) => void): Jo
   p.stdout?.on('data', onData)
   if (process.platform === 'win32') p.stderr?.on('data', onData) // elsewhere the command's errors already come through script; sh's own job notices are left out
   p.on('error', (e) => { job.lines.push(`Could not start: ${e.message}`); job.running = false })
-  p.on('close', (code) => { job.running = false; job.code = code })
+  p.on('close', (code) => {
+    job.running = false; job.code = code
+    // Ended without a token: keep the last lines in the log (no token in them) so a failed sign-in can be diagnosed.
+    if (agent === 'claude' && !saved) console.error(`claude sign-in ended (exit ${code}) without a token. Last lines:\n${job.lines.slice(-8).join('\n')}`)
+  })
   return job
 }
 
@@ -106,8 +110,11 @@ export function agentRoutes(app: App, o: { desktop: boolean; appBase: string }) 
   app.post('/agents/claude/token', async (c) => {
     if (!o.desktop) return c.json({ error: 'Desktop app only.' }, 400)
     const { token } = await c.req.json<{ token?: string }>()
-    if (!token?.trim() || !CLAUDE_TOKEN_RE.test(token.trim())) return c.json({ error: 'That is not a Claude token (it starts with sk-ant-oat01-).' }, 400)
-    await saveClaudeToken(c.get('userId'), token)
+    const t = token?.trim() ?? ''
+    if (!CLAUDE_TOKEN_RE.test(t)) return c.json({ error: t.includes('#')
+      ? 'That is the code from the browser page. Press Sign in with Claude again, approve in the browser, then paste the code into the code box while sign-in is running.'
+      : 'That is not a Claude token (it starts with sk-ant-oat01-).' }, 400)
+    await saveClaudeToken(c.get('userId'), t)
     return c.json({ ok: true })
   })
 

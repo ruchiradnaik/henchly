@@ -50,7 +50,7 @@ export function AgentSignIn({ engine }: { engine: 'claude-code' | 'codex' }) {
       )}
       {s.job?.running && (
         <div className="ed-fact">
-          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="If it asks for a code, paste it here" aria-label="Sign-in code" style={{ flex: 1 }} />
+          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Paste the code from the browser page here" aria-label="Sign-in code" style={{ flex: 1 }} />
           <button type="button" className="btn ghost" disabled={!input.trim()} onClick={() => { act(call('POST', `/api/agents/${who}/input`, { text: input })); setInput('') }}>Send</button>
         </div>
       )}
