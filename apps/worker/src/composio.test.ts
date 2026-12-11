@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { openMcp, mcpCard } from './mcp.ts'
 import { gate } from './tools.ts'
 import { composioRisk } from '@henchly/core'
+import { capResult, MAX_RESULT } from './loop.ts'
 
 afterEach(() => { vi.unstubAllGlobals(); delete process.env.COMPOSIO_API_KEY })
 
@@ -35,5 +36,12 @@ describe('Composio connectors', () => {
     for (const slug of ['GOOGLECALENDAR_CALENDAR_LIST_DELETE', 'GOOGLECALENDAR_CALENDAR_LIST_INSERT', 'GOOGLECALENDAR_CALENDAR_LIST_PATCH',
       'GOOGLECALENDAR_EVENTS_INSTANCES', 'LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE', 'GMAIL_SEND_EMAIL', 'GMAIL_WHO_AM_I'])
       expect(composioRisk(slug), slug).toBe('risky')
+  })
+
+  it('cuts a huge connector result and tells the model to ask for less', () => {
+    expect(capResult('short')).toBe('short')
+    const cut = capResult('x'.repeat(1_500_000)) as string
+    expect(cut.length).toBeLessThan(MAX_RESULT + 200)
+    expect(cut).toContain('the result was 1500000 characters')
   })
 })

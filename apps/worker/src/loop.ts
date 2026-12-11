@@ -29,6 +29,10 @@ export const setEnqueue = (f: (runId: string) => Promise<unknown>) => { enqueue 
 
 const hhmm = () => new Date().toTimeString().slice(0, 5)
 const newId = (p: string) => `${p}_${randomUUID().slice(0, 8)}`
+// One connector result can be megabytes (a full calendar, whole emails) and the history goes back to the model every turn.
+export const MAX_RESULT = 40_000
+export const capResult = (text: unknown) => typeof text !== 'string' || text.length <= MAX_RESULT ? text
+  : `${text.slice(0, MAX_RESULT)}\n[Cut: the result was ${text.length} characters. Ask for less: a narrower query, fewer results, or a lighter detail setting.]`
 const ACTIVE = ['queued', 'running', 'waiting'] as const
 
 async function putItem(ctx: Ctx, kind: (typeof items.$inferInsert)['kind'], data: Record<string, unknown>, id = newId(kind[0]!)) {
@@ -49,7 +53,7 @@ async function sandbox(name: string, input: unknown, allowRisky = false) {
 }
 
 async function execute(ctx: Ctx, name: string, input: Record<string, any>, approved = false): Promise<any> {
-  if (ctx.mcp?.tools.has(name)) return { text: await ctx.mcp.call(name, input, approved) } // text: treated as untrusted page content below
+  if (ctx.mcp?.tools.has(name)) return { text: capResult(await ctx.mcp.call(name, input, approved)) } // text: treated as untrusted page content below
   switch (name) {
     case 'browser_submit': return sandbox('browser_click', { ref: input.ref }, approved)
     case 'skill_load': {

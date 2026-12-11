@@ -11,8 +11,8 @@ requires:
 This brief only reads. Never send, reply, draft, archive, label, delete or create anything, and never accept or decline an invite.
 
 1. Find the person's time zone in memory. If you remember none, use the calendar's time zone and say which one you used.
-2. Get today's events with `composio_googlecalendar_events_list_all_calendars`: `time_min` is the start of today and `time_max` the end of today, both RFC 3339 with the time zone offset, and `single_events: true`.
-3. Get unread mail from the last 24 hours with `composio_gmail_fetch_emails`: `query: "is:unread newer_than:1d -category:promotions -category:social"`, `max_results: 20`.
+2. Get today's events with `composio_googlecalendar_events_list_all_calendars`: `time_min` is the start of today and `time_max` the end of today, both RFC 3339 with the time zone offset, `single_events: true`, `calendar_ids: ["primary"]`. Leave `response_detail` out (the compact summary is enough). Add other calendars only if the person asks for them.
+3. Get unread mail from the last 24 hours with `composio_gmail_fetch_emails`: `query: "is:unread newer_than:1d -category:promotions -category:social"`, `max_results: 15`, `verbose: false`, `include_payload: false`. Subject, sender and time are enough; never fetch whole bodies for the brief.
 4. Pick the emails that matter: a real person writing to the person directly, a question or request, a deadline, or anything about today's meetings. Skip newsletters, receipts and automatic notifications.
 5. Reply in at most 8 lines:
    - **Today:** each meeting as `HH:MM–HH:MM Title (with whom)`. If there are none, say "No meetings today".
