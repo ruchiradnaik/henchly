@@ -50,13 +50,13 @@
       if (s === 'missing') {
         show('Install Docker Desktop',
           `<p>Henchly runs its database and the bot's browser in Docker, so the bot never touches your own browser or files.</p>
-           <p>Docker Desktop is free for personal use. Its installer asks you to accept Docker's license and for your password. Henchly continues on its own once Docker is running.</p>`,
+           <p>Docker Desktop is free for personal use. Its installer asks you to accept Docker's license and for your password (on Windows, administrator approval, and it may ask to restart). Henchly continues on its own once Docker is running; after a restart, open Henchly again.</p>`,
           [['Download Docker Desktop', () => invoke('open_docker_download'), true], ['Check again', check]])
         return poll()
       }
       if (s === 'stopped') {
         show('Start Docker Desktop', `<p>Docker is installed but not running. Open it and Henchly continues on its own.</p>`,
-          [['Open Docker Desktop', () => invoke('start_docker').catch((e) => show('Start Docker Desktop', '<p>Open Docker Desktop from your Applications.</p>', [['Check again', check, true]], String(e))), true], ['Check again', check]])
+          [['Open Docker Desktop', () => invoke('start_docker').catch((e) => show('Start Docker Desktop', '<p>Open Docker Desktop from your Applications folder or Start menu.</p>', [['Check again', check, true]], String(e))), true], ['Check again', check]])
         return poll()
       }
       start()
