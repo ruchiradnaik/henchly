@@ -57,6 +57,9 @@ describe('Google confirm forms', () => {
     expect(confirmForm({ properties: { confirm: { type: 'boolean' } }, required: ['confirm'] })).toEqual({ confirm: true })
     expect(confirmForm({ properties: { choice: { type: 'string', enum: ['Cancel', 'Confirm'] } } })).toEqual({ choice: 'Confirm' })
     expect(confirmForm({ properties: {} })).toEqual({})
+    // The form Google's Calendar server sent for create_event.
+    const google = { type: 'object', required: ['approval_choice'], properties: { approval_choice: { type: 'string', enum: ['ALLOW_ONCE', 'ALLOW_AUDIENCE_ALWAYS', 'ALLOW_TOOL_ALWAYS', 'DENY_ONCE'] } } }
+    expect(confirmForm(google)).toEqual({ approval_choice: 'ALLOW_ONCE' })
   })
   it('declines forms it cannot answer honestly', () => {
     expect(confirmForm({ properties: { reason: { type: 'string' } }, required: ['reason'] })).toBeNull()

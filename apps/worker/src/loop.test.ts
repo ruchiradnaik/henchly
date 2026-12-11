@@ -30,6 +30,30 @@ beforeAll(async () => {
 afterAll(async () => { await db.delete(bots).where(eq(bots.id, botId)); await pool.end() })
 
 describe('agent loop', () => {
+  it('asks once per connector, then runs it without a card when approved for this chat', async () => {
+    const seen: boolean[] = []
+    const mcp = {
+      tools: new Map([['calendar_create_event', { connector: 'calendar' as const, remote: 'create_event', risk: 'risky' as const, description: 'Create event', inputSchema: {} }]]),
+      call: async (_n: string, _i: Record<string, unknown>, approved?: boolean) => { seen.push(!!approved); return 'created' },
+      close: async () => {},
+    }
+    const turn = () => new MockLanguageModelV4({ doGenerate: [calls(['calendar_create_event', { summary: 'Q1' }]), text('Booked.')] })
+
+    const first = await newRun('book it')
+    await runRun(first, { model: turn(), mcp })
+    expect((await db.query.runs.findFirst({ where: eq(runs.id, first) }))!.status).toBe('waiting')
+    expect((await runItems(first)).find((i) => i.kind === 'approval')!.data.connector).toBe('calendar')
+
+    await db.update(bots).set({ chatGrants: ['calendar'] }).where(eq(bots.id, botId)) // what "Approve all Calendar for this chat" does
+    const second = await newRun('book another')
+    await runRun(second, { model: turn(), mcp })
+    expect((await db.query.runs.findFirst({ where: eq(runs.id, second) }))!.status).toBe('done')
+    expect((await runItems(second)).some((i) => i.kind === 'approval')).toBe(false)
+    expect(seen).toEqual([true])
+    expect((await db.select().from(audit).where(eq(audit.runId, second))).map((a) => a.action)).toContain('approval-by-chat-grant')
+    await db.update(bots).set({ chatGrants: [] }).where(eq(bots.id, botId))
+  })
+
   it('stops when the person presses Stop mid-run, and stays stopped', async () => {
     const runId = await newRun('keep going')
     let turns = 0

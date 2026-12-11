@@ -1,8 +1,8 @@
 import Markdown from 'react-markdown'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, Brain, Check, FileText, Globe, Loader, Mail, Menu, MonitorUp, Moon, Plus, Settings, Sun, X, LogOut } from 'lucide-react'
+import { ArrowUp, Brain, Check, FileText, Globe, History, Loader, Mail, Menu, MessageSquarePlus, MonitorUp, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings, Square, Sun, X, LogOut } from 'lucide-react'
 import { currentTheme, toggleTheme } from './theme'
-import { decide, getBots, getThread, handBack, sendMessage, stopBot, type Bot, type Item, type RunEvent } from './api'
+import { decide, getBots, getChats, getThread, handBack, newChat, openChat, sendMessage, stopBot, type Chat, type Bot, type Item, type RunEvent } from './api'
 import { BotEditor } from './BotEditor'
 import { signOut } from './Login'
 import { avatarSVG, kindOf, KINDS } from './avatar'
@@ -10,6 +10,7 @@ import { avatarSVG, kindOf, KINDS } from './avatar'
 type TakeoverItem = Extract<Item, { kind: 'takeover' }>
 type AvState = Bot['state'] | 'thinking'
 
+const CONNECTOR_LABEL: Record<string, string> = { gmail: 'Gmail', calendar: 'Calendar' }
 const STATE_LABEL: Record<Bot['state'], string> = { idle: 'Idle', working: 'Working', 'needs-you': 'Needs you' }
 const TOOL_ICON: Record<string, typeof Globe> = { browser: Globe, memory: Brain, gmail: Mail, files: FileText, skill: Brain }
 const SCREEN_URL = import.meta.env.VITE_NOVNC_URL ?? 'http://localhost:6080/vnc.html?autoconnect=1&resize=scale&reconnect=1'
@@ -37,6 +38,15 @@ export function App() {
   const [draft, setDraft] = useState('')
   const [navOpen, setNavOpen] = useState(false)
   const [screenOpen, setScreenOpen] = useState(false)
+  // Pane sizes the person dragged to, kept between visits.
+  const [sideW, setSideW] = useState(() => Number(localStorage.getItem('henchly.sideW')) || 284)
+  const [screenW, setScreenW] = useState(() => Number(localStorage.getItem('henchly.screenW')) || 0) // 0: default 42%
+  const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('henchly.sideHidden') === '1')
+  useEffect(() => {
+    localStorage.setItem('henchly.sideW', String(sideW))
+    localStorage.setItem('henchly.screenW', String(screenW))
+    localStorage.setItem('henchly.sideHidden', sideHidden ? '1' : '0')
+  }, [sideW, screenW, sideHidden])
   const [editing, setEditing] = useState<Bot | 'new' | null>(null)
   const endRef = useRef<HTMLLIElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -44,6 +54,9 @@ export function App() {
 
   const bot = bots?.find((b) => b.id === activeId)
   const takeover = items.find((i): i is TakeoverItem => i.kind === 'takeover' && i.status === 'pending')
+  // A task is in progress: our own request, the bot's state, or something in the thread still open.
+  const running = !!bot && (busy || !!thinking || bot.state !== 'idle'
+    || items.some((i) => (i.kind === 'step' && i.status === 'run') || ((i.kind === 'approval' || i.kind === 'takeover') && i.status === 'pending')))
   const pinned = bots?.slice(0, 3) ?? []
   const rest = bots?.slice(3) ?? []
 
@@ -62,6 +75,15 @@ export function App() {
     if (!activeId) return
     setItems([]); setThinking(null); setError(null); setScreenOpen(false)
     getThread(activeId).then((t) => setItems(t.items)).catch((e: Error) => setError(e.message))
+  }, [activeId])
+
+  // Live updates for the open bot, including runs started from Telegram. Items are keyed by id, so repeats from a chat stream are harmless.
+  useEffect(() => {
+    if (!activeId) return
+    const es = new EventSource(`/api/bots/${encodeURIComponent(activeId)}/events`)
+    es.addEventListener('item', (e) => upsert(JSON.parse((e as MessageEvent).data) as Item))
+    es.addEventListener('state', () => { refreshBots().catch(() => {}) })
+    return () => es.close()
   }, [activeId])
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }) }, [items, thinking])
@@ -115,6 +137,18 @@ export function App() {
     }
   }
 
+  const reloadThread = async () => { setItems((await getThread(activeId)).items); await refreshBots().catch(() => {}) }
+
+  // Fresh chat: clears the thread and any "for this chat" approvals. Memory facts stay.
+  async function startNewChat() {
+    setError(null)
+    try {
+      await newChat(activeId)
+      setItems([])
+      await refreshBots()
+    } catch (err) { setError((err as Error).message) }
+  }
+
   // Ends the bot's run, including one waiting on an approval or takeover. Any open stream ends with it.
   async function stop() {
     setError(null)
@@ -138,7 +172,10 @@ export function App() {
   const stateOf = (b: Bot): AvState => (b.id === activeId && thinking ? 'thinking' : b.state)
 
   return (
-    <div className={`app${takeover ? ' with-screen' : ''}`}>
+    <div className={`app${takeover ? ' with-screen' : ''}${sideHidden ? ' side-hidden' : ''}`}
+      style={{ '--side-w': `${sideW}px`, ...(screenW ? { '--screen-w': `${screenW}px` } : {}) } as React.CSSProperties}>
+      <Resizer edge="side" value={sideW} min={200} max={440} onChange={setSideW} onReset={() => setSideW(284)} label="Resize sidebar" />
+      {takeover && <Resizer edge="screen" value={screenW || 520} min={320} max={900} onChange={setScreenW} onReset={() => setScreenW(0)} label="Resize screen panel" />}
       <aside className={`side${navOpen ? ' open' : ''}`}>
         <div className="side-top">
           <a className="logo" href="/" aria-label="Henchly home"><span className="av" style={{ '--s': '26px' } as React.CSSProperties} dangerouslySetInnerHTML={{ __html: avatarSVG('logo') }} /><span>Henchly</span></a>
@@ -157,7 +194,7 @@ export function App() {
               <button key={b.id} className={`tile${b.id === activeId ? ' on' : ''}`} aria-current={b.id === activeId ? 'page' : undefined} onClick={() => pick(b.id)}
                 aria-label={`${b.name}${b.state !== 'idle' ? `, ${STATE_LABEL[b.state]}` : ''}`}>
                 <Avatar botId={b.id} name={b.name} state={stateOf(b)} size={54} />
-                <span>{b.name}</span>
+                <span className="tile-name" title={b.name}>{b.name}</span>
               </button>
             ))}
           </div>
@@ -176,16 +213,24 @@ export function App() {
 
       <main className="thread" aria-label={bot ? `Chat with ${bot.name}` : 'Chat'}>
         <header className="thread-head">
-          {bot && (
-            <div className="who">
+          <div className="head-left">
+            <button className="icon-btn head-btn only-wide" aria-label={sideHidden ? 'Show sidebar' : 'Hide sidebar'} title={sideHidden ? 'Show sidebar' : 'Hide sidebar'}
+              aria-pressed={!sideHidden} onClick={() => setSideHidden((h) => !h)}>{sideHidden ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
+            {bot && running && <button className="btn ghost stop" onClick={stop}><Square size={12} fill="currentColor" />Stop</button>}
+          </div>
+          {bot ? (
+            <div className="who" title={`${bot.name} · ${bot.model}`}>
               <Avatar botId={bot.id} name={bot.name} state={stateOf(bot)} size={26} />
               <h1>{bot.name}</h1>
               <span className="model">{bot.model}</span>
             </div>
-          )}
-          {bot && <span className={`state ${thinking ? 'working' : bot.state}`}>{thinking ? 'Thinking' : STATE_LABEL[bot.state]}</span>}
-          {bot && (busy || bot.state !== 'idle') && <button className="btn ghost stop" onClick={stop}>Stop</button>}
-          {bot && <button className="icon-btn settings" aria-label={`${bot.name} settings`} title="Settings" onClick={() => setEditing(bot)}><Settings size={17} /></button>}
+          ) : <span />}
+          <div className="head-right">
+            {bot && <span className={`state ${running && bot.state === 'idle' ? 'working' : bot.state}`}>{thinking ? 'Thinking' : running && bot.state === 'idle' ? 'Working' : STATE_LABEL[bot.state]}</span>}
+            {bot && <ChatHistory botId={bot.id} disabled={running} onOpened={reloadThread} />}
+            {bot && <button className="icon-btn head-btn" aria-label="New chat" title="New chat" disabled={running} onClick={startNewChat}><MessageSquarePlus size={17} /></button>}
+            {bot && <button className="icon-btn head-btn" aria-label={`${bot.name} settings`} title="Settings" onClick={() => setEditing(bot)}><Settings size={17} /></button>}
+          </div>
         </header>
 
         <ol className="items" aria-live="polite">
@@ -202,7 +247,7 @@ export function App() {
             </li>
           )}
           {items.map((it) => (
-            <Row key={it.id} item={it} onDecide={(id, d) => resolve((on) => decide(id, d, on))} onOpenScreen={openScreen} />
+            <Row key={it.id} item={it} onDecide={(id, d, forChat) => resolve((on) => decide(id, d, on, forChat))} onOpenScreen={openScreen} />
           ))}
           {thinking && bot && (
             <li className="planning"><Avatar botId={bot.id} name={bot.name} state="working" size={30} /><span>Planning</span></li>
@@ -266,7 +311,7 @@ function ThemeButton() {
 }
 
 function Row({ item, onDecide, onOpenScreen }: {
-  item: Item; onDecide: (id: string, d: 'approved' | 'denied') => void; onOpenScreen: () => void
+  item: Item; onDecide: (id: string, d: 'approved' | 'denied', forChat?: boolean) => void; onOpenScreen: () => void
 }) {
   if (item.kind === 'user') return <li className="msg user"><p>{item.text}</p></li>
   if (item.kind === 'bot')
@@ -319,9 +364,76 @@ function Row({ item, onDecide, onOpenScreen }: {
       {item.status === 'pending' && (
         <div className="card-actions">
           <button className="btn primary" onClick={() => onDecide(item.id, 'approved')}>Approve</button>
+          {item.connector && (
+            <button className="btn ghost" onClick={() => onDecide(item.id, 'approved', true)}
+              title={`Approves every ${CONNECTOR_LABEL[item.connector] ?? item.connector} action until you start a new chat`}>
+              Approve all {CONNECTOR_LABEL[item.connector] ?? item.connector} for this chat
+            </button>
+          )}
           <button className="btn ghost" onClick={() => onDecide(item.id, 'denied')}>Deny</button>
         </div>
       )}
     </li>
+  )
+}
+
+// A drag handle between panes. Arrow keys move it 16px; double-click resets. "screen" grows to the left.
+function Resizer({ edge, value, min, max, onChange, onReset, label }: {
+  edge: 'side' | 'screen'; value: number; min: number; max: number; onChange: (v: number) => void; onReset: () => void; label: string
+}) {
+  const clamp = (v: number) => Math.round(Math.min(max, Math.max(min, v)))
+  function down(e: React.PointerEvent<HTMLDivElement>) {
+    const el = e.currentTarget
+    const box = el.parentElement!.getBoundingClientRect()
+    el.setPointerCapture(e.pointerId)
+    el.classList.add('dragging')
+    const move = (ev: PointerEvent) => onChange(clamp(edge === 'side' ? ev.clientX - box.left : box.right - ev.clientX))
+    const up = () => { el.classList.remove('dragging'); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up) }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+  }
+  const step = (d: number) => onChange(clamp(value + (edge === 'side' ? d : -d)))
+  return (
+    <div className={`resizer ${edge}-edge`} role="separator" aria-orientation="vertical" aria-label={label} aria-valuenow={value} aria-valuemin={min} aria-valuemax={max}
+      tabIndex={0} onPointerDown={down} onDoubleClick={onReset}
+      onKeyDown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); step(-16) } if (e.key === 'ArrowRight') { e.preventDefault(); step(16) } }} />
+  )
+}
+
+// Past chats with this bot. Opening one makes it the current chat again (new messages go there).
+function ChatHistory({ botId, disabled, onOpened }: { botId: string; disabled: boolean; onOpened: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [chats, setChats] = useState<Chat[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    setChats(null); setErr(null)
+    getChats(botId).then(setChats).catch((e: Error) => setErr(e.message))
+    const close = (e: Event) => { if (e instanceof KeyboardEvent ? e.key === 'Escape' : !box.current?.contains(e.target as Node)) setOpen(false) }
+    addEventListener('pointerdown', close); addEventListener('keydown', close)
+    return () => { removeEventListener('pointerdown', close); removeEventListener('keydown', close) }
+  }, [open, botId])
+  async function pick(c: Chat) {
+    if (c.current) return setOpen(false)
+    try { await openChat(botId, c.id); setOpen(false); onOpened() } catch (e) { setErr((e as Error).message) }
+  }
+  return (
+    <div className="history" ref={box}>
+      <button className="icon-btn head-btn" aria-label="Chat history" title="Chat history" aria-expanded={open} disabled={disabled} onClick={() => setOpen((o) => !o)}><History size={17} /></button>
+      {open && (
+        <div className="history-menu" role="menu" aria-label="Chats">
+          {err && <p className="error small">{err}</p>}
+          {!chats && !err && <p className="muted small">Loading…</p>}
+          {chats?.length === 0 && <p className="muted small">No chats yet.</p>}
+          {chats?.map((c) => (
+            <button key={c.id} role="menuitem" className={`history-item${c.current ? ' on' : ''}`} onClick={() => pick(c)}>
+              <span className="history-title">{c.title || 'Untitled chat'}</span>
+              <small>{c.current ? 'Current' : new Date(c.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

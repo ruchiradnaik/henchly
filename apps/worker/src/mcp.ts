@@ -49,7 +49,8 @@ export function confirmForm(schema: any): Record<string, unknown> | null {
   const out: Record<string, unknown> = {}
   for (const [k, p] of Object.entries(props)) {
     const choices: unknown[] = p.enum ?? (p.oneOf ?? []).map((o: any) => o.const)
-    const yes = choices.find((v) => typeof v === 'string' && /^(yes|confirm|confirmed|accept|approve|ok|proceed)$/i.test(v))
+    // Google's form offers ALLOW_ONCE / ALLOW_*_ALWAYS / DENY_ONCE. Only ever pick a one-time yes: each call gets its own Henchly approval.
+    const yes = choices.find((v) => typeof v === 'string' && /^(yes|confirm|confirmed|accept|approve|ok|proceed|allow_once)$/i.test(v))
     if (p.type === 'boolean') out[k] = true
     else if (yes !== undefined) out[k] = yes
     else if (p.default !== undefined) out[k] = p.default
@@ -68,9 +69,11 @@ export async function openMcp(bot: Pick<typeof bots.$inferSelect, 'userId' | 'co
   let approvedNow = false // true only during an approved call
   try {
     for (const c of wanted) {
-      const client = await createMCPClient({ transport: { type: 'http', url: CONNECTORS[c].url, headers: { Authorization: `Bearer ${token}` } }, capabilities: { elicitation: {} } })
+      const client = await createMCPClient({ transport: { type: 'http', url: CONNECTORS[c].url, headers: { Authorization: `Bearer ${token}` } }, capabilities: { elicitation: {} }, name: 'Henchly' })
       client.onElicitationRequest(ElicitationRequestSchema, (req) => {
         const content = approvedNow ? confirmForm(req.params.requestedSchema) : null
+        // Google does not document the form; log its shape (not the message, which holds meeting details) so a decline can be diagnosed.
+        console.log(`google confirm form (${approvedNow ? 'approved call' : 'not approved'}) -> ${content ? 'accept' : 'decline'}: ${JSON.stringify(req.params.requestedSchema)}`)
         return content ? { action: 'accept', content } : { action: 'decline' }
       })
       clients.set(c, client)

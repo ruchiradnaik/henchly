@@ -1,6 +1,7 @@
 // Telegram channel: chat with your bots and decide approvals from your phone.
 // Long polling, so it works on a machine with no public address. Runs inside the API process.
 import { asc, eq } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
 import { db, bots, items, users, type BusEvent } from '@henchly/core'
 
 type Button = { text: string; callback_data: string }
@@ -24,6 +25,14 @@ export function parseChats(s = '') {
   return m
 }
 const CHATS = parseChats(process.env.TELEGRAM_CHATS)
+
+// "/newbot Chef | Plans meals" -> { name: 'Chef', job: 'Plans meals' }. Names are short so /use stays easy to type.
+export function parseNewBot(text: string) {
+  const [name = '', ...job] = text.replace(/^\/newbot(@\w+)?\s*/i, '').split('|')
+  const n = name.trim()
+  if (!n || n.length > 40) return null
+  return { name: n, job: job.join('|').trim() }
+}
 
 // What a thread item looks like on the phone. Steps and decided cards are not sent.
 export function render(botName: string, d: Record<string, any>): { text: string; buttons?: Button[] } | null {
@@ -66,8 +75,21 @@ async function onMessage(msg: { chat: { id: number }; text?: string }) {
   if (!user) return send(chatId, `No Henchly account for ${CHATS.get(chatId)}. Sign up in the web app first.`)
   const list = await botsOf(user.id)
   const bot = list.find((b) => b.id === chosen.get(chatId)) ?? list[0]
-  const [cmd, ...rest] = text.split(/\s+/)
-  if (cmd === '/start' || cmd === '/help') return send(chatId, 'Write a message to give your bot an errand. /bots lists your bots, /use <name> picks one.')
+  const [rawCmd = '', ...rest] = text.split(/\s+/)
+  const cmd = rawCmd.replace(/@\w+$/, '') // "/use@henchlybot" in group chats
+  if (cmd === '/start' || cmd === '/help') return send(chatId, 'Write a message to give your bot an errand. /bots lists your bots, /use <name> picks one, /newbot <name> | <what it does> makes a new one.')
+  if (cmd === '/newbot') {
+    const nb = parseNewBot(text)
+    if (!nb) return send(chatId, 'Usage: /newbot <name> | <what it does>\nExample: /newbot Chef | Plans meals and orders groceries')
+    if (list.some((b) => b.name.toLowerCase() === nb.name.toLowerCase())) return send(chatId, `You already have a bot called ${nb.name}.`)
+    // The new bot reuses the current bot's model and key, copied encrypted on the server: a key never goes through Telegram.
+    const from = bot && (await db.query.bots.findFirst({ where: eq(bots.id, bot.id) }))
+    if (!from) return send(chatId, 'Create your first bot in the Henchly app: it needs a model and an API key.')
+    const id = `bot_${randomUUID().slice(0, 8)}`
+    await db.insert(bots).values({ id, userId: user.id, name: nb.name, job: nb.job, provider: from.provider, model: from.model, baseUrl: from.baseUrl, keyEnc: from.keyEnc })
+    chosen.set(chatId, id)
+    return send(chatId, `Created ${nb.name} (${from.provider} ${from.model}, same key as ${from.name}). Now talking to ${nb.name}. Add skills and Gmail or Calendar in the app.`)
+  }
   if (cmd === '/bots') return send(chatId, list.length ? list.map((b) => `${b.id === bot?.id ? '> ' : '  '}${b.name}`).join('\n') : 'No bots yet. Create one in the web app.')
   if (cmd === '/use') {
     const name = rest.join(' ').toLowerCase()
@@ -129,5 +151,12 @@ export function startTelegram(d: TelegramDeps) {
       }
     }
   })()
+  // The command menu shown in Telegram.
+  tg('setMyCommands', { commands: [
+    { command: 'bots', description: 'List your bots' },
+    { command: 'use', description: 'Talk to a bot: /use <name>' },
+    { command: 'newbot', description: 'Make a bot: /newbot <name> | <what it does>' },
+    { command: 'help', description: 'How this works' },
+  ] }).catch((err: Error) => console.error('telegram commands failed:', err.message))
   console.log('telegram channel on')
 }

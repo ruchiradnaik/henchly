@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseChats, render } from './telegram.ts'
+import { parseChats, parseNewBot, render } from './telegram.ts'
 
 describe('telegram', () => {
   it('parses linked chats and skips bad entries', () => {
@@ -18,5 +18,14 @@ describe('telegram', () => {
 
     const t = render('Ada', { kind: 'takeover', id: 't_1', status: 'pending', reason: 'Enter the verification code' })!
     expect(t.buttons).toEqual([{ text: 'Hand back', callback_data: 't:t_1' }])
+  })
+})
+
+describe('telegram /newbot', () => {
+  it('reads a name and an optional job', () => {
+    expect(parseNewBot('/newbot Chef | Plans meals and orders groceries')).toEqual({ name: 'Chef', job: 'Plans meals and orders groceries' })
+    expect(parseNewBot('/newbot@henchlybot Chef')).toEqual({ name: 'Chef', job: '' })
+    expect(parseNewBot('/newbot')).toBeNull()
+    expect(parseNewBot(`/newbot ${'x'.repeat(41)}`)).toBeNull()
   })
 })
