@@ -550,6 +550,17 @@ app.post('/takeovers/:id/hand-back', (c) => decideCard(c, 'takeover', 'done'))
 
 // Stops the bot's active run. Open cards close (approvals count as denied), so nothing waits on the person any more.
 // The worker sees the run as done before its next step and stops there.
+// Deletes the bot with its chats, runs, memory, routines and usage (the database cascades). The audit log keeps its entries.
+app.delete('/bots/:id', async (c) => {
+  const bot = await getBot(c, c.req.param('id'))
+  if (!bot) return c.json({ error: 'Unknown bot' }, 404)
+  if (await busyRun(bot.id)) return c.json({ error: `${bot.name} is on a task. Stop it first, then delete.` }, 409)
+  for (const r of await db.select({ id: routines.id }).from(routines).where(eq(routines.botId, bot.id))) await boss.unschedule(JOB_ROUTINE, r.id)
+  await db.delete(bots).where(eq(bots.id, bot.id))
+  await db.insert(audit).values({ botId: bot.id, action: 'bot-deleted', detail: { name: bot.name } })
+  return c.json({ ok: true })
+})
+
 app.post('/bots/:id/stop', async (c) => {
   const botId = c.req.param('id')
   if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)

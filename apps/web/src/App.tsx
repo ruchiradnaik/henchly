@@ -366,7 +366,8 @@ export function App() {
       )}
       {editing && (
         <BotEditor bot={editing === 'new' ? null : editing} onClose={() => setEditing(null)}
-          onSaved={(b) => { refreshBots().catch(() => {}); if (editing === 'new') pick(b.id); else setEditing(b) }} />
+          onSaved={(b) => { refreshBots().catch(() => {}); if (editing === 'new') pick(b.id); else setEditing(b) }}
+          onDeleted={() => { setEditing(null); refreshBots().catch(() => {}) }} />
       )}
       {(screenOpen || navOpen) && <div className="scrim" onClick={() => { setScreenOpen(false); setNavOpen(false) }} aria-hidden="true" />}
     </div>

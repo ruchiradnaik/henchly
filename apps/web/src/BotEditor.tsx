@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, X } from 'lucide-react'
-import { connectGoogleTicket, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, type Bot, type BotInput, type Provider } from './api'
+import { connectGoogleTicket, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, deleteBot, type Bot, type BotInput, type Provider } from './api'
 import { avatarSVG, kindOf, KINDS } from './avatar'
 import { Routines } from './Routines'
 import { AgentSignIn, ComposioApps } from './Integrations'
@@ -20,7 +20,7 @@ const CLI = ['claude-code', 'codex']
 type Draft = { name: string; description: string; instructions: string }
 
 // Create or edit a bot. The API key field is write-only: blank keeps the saved key.
-export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose: () => void; onSaved: (b: Bot) => void }) {
+export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | null; onClose: () => void; onSaved: (b: Bot) => void; onDeleted: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [f, setF] = useState<BotInput>(() => bot
     ? { name: bot.name, job: bot.job, provider: bot.provider, model: bot.model, baseUrl: bot.baseUrl, skills: bot.skills, connectors: bot.connectors, isMain: bot.isMain }
@@ -64,6 +64,18 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
       else setMsg({ ok: true, text: 'Saved.' })
     } catch (err) {
       setMsg({ ok: false, text: (err as Error).message })
+    } finally { setBusy(false) }
+  }
+
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  async function remove() {
+    if (!bot) return
+    setBusy(true); setMsg(null)
+    try {
+      await deleteBot(bot.id)
+      onDeleted()
+    } catch (err) {
+      setMsg({ ok: false, text: (err as Error).message }); setConfirmDelete(false)
     } finally { setBusy(false) }
   }
 
@@ -237,6 +249,13 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
 
         {msg && <p className={msg.ok ? 'muted small' : 'error'} role="status">{msg.text}</p>}
         <footer className="ed-foot">
+          {bot && (confirmDelete
+            ? <span className="ed-delete" role="group" aria-label={`Delete ${bot.name}`}>
+                <span className="small">Delete {bot.name}, its chats, memory and routines? This cannot be undone.</span>
+                <button type="button" className="btn danger" disabled={busy} onClick={remove}>Delete</button>
+                <button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDelete(false)}>Cancel</button>
+              </span>
+            : <button type="button" className="btn ghost danger-text" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete bot</button>)}
           {bot && <button type="button" className="btn ghost" disabled={busy || (!bot.hasKey && !isOllama && !isCli)} onClick={test}>{isCli ? 'Test' : 'Test key'}</button>}
           <button className="btn primary" disabled={busy}>{bot ? 'Save' : 'Create bot'}</button>
         </footer>

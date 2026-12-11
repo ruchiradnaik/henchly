@@ -30,6 +30,7 @@ const send = <T>(method: string, url: string, body?: unknown) =>
 
 export const createBot = (b: BotInput) => send<Bot>('POST', '/api/bots', b)
 export const updateBot = (id: string, b: Partial<BotInput>) => send<Bot>('PATCH', `/api/bots/${encodeURIComponent(id)}`, b)
+export const deleteBot = (id: string) => send('DELETE', `/api/bots/${encodeURIComponent(id)}`)
 export const testKey = (id: string) => send<{ ok: boolean; message: string }>('POST', `/api/bots/${encodeURIComponent(id)}/test-key`)
 export const getSkills = () => send<{ name: string; description: string }[]>('GET', '/api/skills')
 export const createSkill = (s: { name: string; description: string; instructions: string }) =>
