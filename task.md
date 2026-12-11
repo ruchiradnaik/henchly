@@ -150,11 +150,12 @@ After two weeks, if the bot cannot reliably finish the three errands above, stop
 
 Henchly installs on the owner's own machine: one owner per install, one sandbox. Anyone else runs their own copy.
 
-- Phase 2: phone and Google. Telegram channel (built), Gmail and Calendar over MCP (built), live web chat for runs started elsewhere, connectors by manifest once a third connector is wanted.
-- Phase 3: many bots with a primary bot, routines on schedules and events.
+- Phase 1: done (2026-12-11). Real errands run end to end with gpt-5: news brief, weather brief, meeting scheduled through an approval.
+- Phase 2: done (2026-12-11). Telegram channel, Gmail and Calendar over MCP, live chat updates, plus the macOS desktop app, Stop, chat history and chat-wide connector approvals. Connectors by manifest moves to Phase 3, built when a third connector is wanted.
+- Phase 3: next. See `phase3.md`.
 - Phase 4: Slack, Teams, email and voice; a vault for site logins (1Password).
 - Phase 5: sharing and installing skills from a registry.
-- Phase 6: desktop and mobile apps.
+- Phase 6: mobile app; signed Windows and macOS desktop releases.
 - Later, only if people ask: multiple users per install (roles, per-user skills, a sandbox per user, operator console, teams). Until then, two people means two installs.
 
 Dropped from Phase 2 on 2026-12-11: operator console, multiple users, sandbox per user. They only serve a shared install, and nobody has asked for one. WhatsApp: skipped while Telegram covers phone use.

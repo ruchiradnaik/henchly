@@ -64,6 +64,10 @@ export const bots = pgTable('bots', {
   keyEnc: text('key_enc'), // AES-256-GCM, see crypto.ts. Never select into API responses.
   skills: jsonb('skills').$type<string[]>().notNull().default([]),
   connectors: jsonb('connectors').$type<string[]>().notNull().default([]), // e.g. gmail, calendar; see worker/mcp.ts
+  // The current chat: thread and model history start here. "New chat" moves it and clears chatGrants.
+  chatStartedAt: timestamp('chat_started_at', { withTimezone: true }).notNull().defaultNow(),
+  chatGrants: jsonb('chat_grants').$type<string[]>().notNull().default([]), // connectors the person approved for this whole chat
+  currentChatId: text('current_chat_id'), // the chat new messages go to; see chats
   createdAt: created(),
 })
 
@@ -76,11 +80,21 @@ export const connections = pgTable('connections', {
   createdAt: created(),
 }, (t) => [primaryKey({ columns: [t.userId, t.provider] })])
 
+// One conversation with a bot. New chat starts one; history lists them; opening one makes it current again.
+export const chats = pgTable('chats', {
+  id: text('id').primaryKey(),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  title: text('title').notNull().default(''), // first message, shortened
+  createdAt: created(),
+  updatedAt: updated(),
+}, (t) => [index('chats_bot_idx').on(t.botId, t.updatedAt)])
+
 // Thread items in the shape the web app renders (user, bot, step, approval, takeover).
 export const items = pgTable('items', {
   id: text('id').primaryKey(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   runId: text('run_id'),
+  chatId: text('chat_id'),
   kind: text('kind').$type<'user' | 'bot' | 'step' | 'approval' | 'takeover'>().notNull(),
   data: jsonb('data').$type<Record<string, unknown>>().notNull(),
   createdAt: created(),
@@ -91,6 +105,7 @@ export type RunStatus = 'queued' | 'running' | 'waiting' | 'done' | 'error'
 export const runs = pgTable('runs', {
   id: text('id').primaryKey(),
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  chatId: text('chat_id'),
   status: text('status').$type<RunStatus>().notNull().default('queued'),
   messages: jsonb('messages').$type<unknown[]>().notNull().default([]), // model history
   pending: jsonb('pending').$type<unknown>(), // paused tool calls, see worker/loop.ts

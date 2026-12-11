@@ -14,13 +14,13 @@ const SKILLS_DIR = process.env.HENCHLY_SKILLS_DIR ?? fileURLToPath(new URL('../.
 type Bot = typeof bots.$inferSelect
 // A paused run: `waiting` is the call the person must decide on (null when a page itself needed the person).
 type Pending = { itemId: string; kind: 'approval' | 'takeover'; waiting: Call | null; queue: Call[]; results: ToolResultPart[]; lastUrl?: string; skill?: string }
-type Ctx = { bot: Bot; runId: string; skills: Map<string, Skill>; steps: number; log: string[]; lastUrl?: string; skill?: string; mcp?: Mcp | null }
+type Ctx = { bot: Bot; runId: string; chatId?: string | null; skills: Map<string, Skill>; steps: number; log: string[]; lastUrl?: string; skill?: string; mcp?: Mcp | null }
 
 const hhmm = () => new Date().toTimeString().slice(0, 5)
 const newId = (p: string) => `${p}_${randomUUID().slice(0, 8)}`
 
 async function putItem(ctx: Ctx, kind: (typeof items.$inferInsert)['kind'], data: Record<string, unknown>, id = newId(kind[0]!)) {
-  await db.insert(items).values({ id, botId: ctx.bot.id, runId: ctx.runId, kind, data: { ...data, kind, id } })
+  await db.insert(items).values({ id, botId: ctx.bot.id, runId: ctx.runId, chatId: ctx.chatId ?? null, kind, data: { ...data, kind, id } })
     .onConflictDoUpdate({ target: items.id, set: { data: { ...data, kind, id } } })
   await publish({ botId: ctx.bot.id, event: 'item', itemId: id })
   return id
@@ -86,7 +86,9 @@ async function step(ctx: Ctx, call: Call, name: string, input: Record<string, an
 async function pause(ctx: Ctx, p: Omit<Pending, 'itemId' | 'lastUrl' | 'skill'>, card: { action?: string; summary?: string; details?: string[]; reason?: string }): Promise<Pending> {
   let itemId: string
   if (p.kind === 'approval') {
-    itemId = await putItem(ctx, 'approval', { action: card.action, summary: card.summary, details: card.details, status: 'pending' })
+    // connector: lets the person approve this connector for the whole chat (see POST /approvals/:id forChat).
+    const connector = p.waiting ? ctx.mcp?.tools.get(p.waiting.toolName)?.connector : undefined
+    itemId = await putItem(ctx, 'approval', { action: card.action, summary: card.summary, details: card.details, status: 'pending', ...(connector && { connector }) })
     await auditLog(ctx, 'approval-requested', { itemId, tool: p.waiting?.toolName, input: p.waiting?.input })
   } else {
     itemId = await putItem(ctx, 'takeover', { reason: card.reason, status: 'pending', screen: { url: ctx.lastUrl ?? '', title: 'Cloud computer', prompt: card.reason, log: ctx.log.slice(-8) } })
@@ -104,7 +106,14 @@ async function processQueue(ctx: Ctx, queue: Call[], results: ToolResultPart[]):
     const g = gate(call, ctx.mcp?.tools)
     const rest = queue.slice(i + 1)
     if (g.kind === 'reject') { results.push({ type: 'tool-result', toolCallId: call.toolCallId, toolName: call.toolName, output: { type: 'error-text', value: g.error } }); continue }
-    if (g.kind === 'approve') return pause(ctx, { kind: 'approval', waiting: call, queue: rest, results }, g)
+    if (g.kind === 'approve') {
+      // Connector approved for this whole chat: run it as approved, with the grant on record. Browser actions never qualify.
+      const connector = ctx.mcp?.tools.get(call.toolName)?.connector
+      if (!connector || !ctx.bot.chatGrants.includes(connector)) return pause(ctx, { kind: 'approval', waiting: call, queue: rest, results }, g)
+      await auditLog(ctx, 'approval-by-chat-grant', { tool: call.toolName, input: g.input, connector })
+      results.push((await step(ctx, call, g.name, g.input, true)).part)
+      continue
+    }
     if (g.kind === 'takeover') return pause(ctx, { kind: 'takeover', waiting: call, queue: rest, results }, { reason: g.reason })
     const { part, needsPerson } = await step(ctx, call, g.name, g.input)
     results.push(part)
@@ -138,7 +147,7 @@ export async function runRun(runId: string, opts: { model?: LanguageModel; mcp?:
   const run = await db.query.runs.findFirst({ where: eq(runs.id, runId) })
   if (!run || run.status === 'done' || run.status === 'error') return
   const bot = (await db.query.bots.findFirst({ where: eq(bots.id, run.botId) }))!
-  const ctx: Ctx = { bot, runId, skills: await loadSkills(SKILLS_DIR), steps: run.steps, log: [] }
+  const ctx: Ctx = { bot, runId, chatId: run.chatId, skills: await loadSkills(SKILLS_DIR), steps: run.steps, log: [] }
   const messages = run.messages as ModelMessage[]
   // Never writes over a finished run: if the person pressed Stop, the run stays stopped.
   const save = (set: Partial<typeof runs.$inferInsert>) => db.update(runs).set({ ...set, messages, steps: ctx.steps, updatedAt: new Date() })

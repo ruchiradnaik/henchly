@@ -11,7 +11,7 @@ export type Takeover = { url: string; title: string; prompt: string; log: string
 export type Item =
   | { kind: 'user' | 'bot'; id: string; text: string; time: string; skill?: string }
   | { kind: 'step'; id: string; tool: string; label: string; status: 'ok' | 'fail' | 'run' }
-  | { kind: 'approval'; id: string; action: string; summary: string; details: string[]; status: 'pending' | 'approved' | 'denied' }
+  | { kind: 'approval'; id: string; action: string; summary: string; details: string[]; status: 'pending' | 'approved' | 'denied'; connector?: string }
   | { kind: 'takeover'; id: string; reason: string; screen: Takeover; status: 'pending' | 'done' }
 
 async function json<T>(res: Response): Promise<T> {
@@ -35,6 +35,10 @@ export const getSkills = () => send<{ name: string; description: string }[]>('GE
 export const createSkill = (s: { name: string; description: string; instructions: string }) =>
   send<{ name: string; description: string }>('POST', '/api/skills', s)
 export const getMemory = (id: string) => send<{ id: number; fact: string }[]>('GET', `/api/bots/${encodeURIComponent(id)}/memory`)
+export type Chat = { id: string; title: string; updatedAt: string; current: boolean }
+export const getChats = (id: string) => send<Chat[]>('GET', `/api/bots/${encodeURIComponent(id)}/chats`)
+export const openChat = (id: string, chatId: string) => send<{ chatId: string }>('POST', `/api/bots/${encodeURIComponent(id)}/chats/${encodeURIComponent(chatId)}/open`)
+export const newChat = (id: string) => send<{ ok: true }>('POST', `/api/bots/${encodeURIComponent(id)}/new-chat`)
 export const stopBot = (id: string) => send<{ stopped: number }>('POST', `/api/bots/${encodeURIComponent(id)}/stop`)
 export const getConnections = () => send<{ google: { available: boolean; connected: boolean }; desktop: boolean }>('GET', '/api/connections')
 // Desktop app: a one-use link the app opens in the system browser (Google refuses embedded windows).
@@ -70,8 +74,9 @@ async function stream(url: string, body: unknown, onEvent: (e: RunEvent) => void
 export const sendMessage = (botId: string, text: string, onEvent: (e: RunEvent) => void) =>
   stream(`/api/bots/${encodeURIComponent(botId)}/messages`, { text }, onEvent)
 
-export const decide = (approvalId: string, decision: 'approved' | 'denied', onEvent: (e: RunEvent) => void) =>
-  stream(`/api/approvals/${encodeURIComponent(approvalId)}`, { decision }, onEvent)
+// forChat: approve this connector (Gmail, Calendar) for the rest of the chat.
+export const decide = (approvalId: string, decision: 'approved' | 'denied', onEvent: (e: RunEvent) => void, forChat = false) =>
+  stream(`/api/approvals/${encodeURIComponent(approvalId)}`, { decision, forChat }, onEvent)
 
 export const handBack = (takeoverId: string, onEvent: (e: RunEvent) => void) =>
   stream(`/api/takeovers/${encodeURIComponent(takeoverId)}/hand-back`, {}, onEvent)

@@ -22,6 +22,20 @@
       "when": 1796935871375,
       "tag": "0002_connectors",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796942927635,
+      "tag": "0003_chat_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796943629557,
+      "tag": "0004_chats",
+      "breakpoints": true
     }
   ]
 }

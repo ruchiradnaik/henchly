@@ -10,7 +10,7 @@ import pg from 'pg'
 import { PgBoss } from 'pg-boss'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
-  db, pool, migrateDb, bots, items, runs, memory, audit, connections, encryptSecret, decryptSecret, loadSkills, createSkill,
+  db, pool, migrateDb, bots, items, runs, chats, memory, audit, connections, encryptSecret, decryptSecret, loadSkills, createSkill,
   CHANNEL, JOB_RUN, JOB_KEY_TEST, publish, type BusEvent, type Provider,
 } from '@henchly/core'
 import { startTelegram, forward } from './telegram.ts'
@@ -265,12 +265,48 @@ app.post('/bots/:id/test-key', async (c) => {
   return c.json(result)
 })
 
+// The bot's current chat, made on first use.
+async function currentChat(botId: string) {
+  const bot = await db.query.bots.findFirst({ where: eq(bots.id, botId), columns: { currentChatId: true } })
+  if (bot?.currentChatId) return bot.currentChatId
+  const id = newId('c')
+  await db.insert(chats).values({ id, botId })
+  await db.update(bots).set({ currentChatId: id }).where(eq(bots.id, botId))
+  return id
+}
+const busyRun = (botId: string) => db.query.runs.findFirst({ where: and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE])) })
+
 app.get('/bots/:id/thread', async (c) => {
   const botId = c.req.param('id')
   if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
-  const rows = await db.select().from(items).where(eq(items.botId, botId)).orderBy(asc(items.createdAt))
-  return c.json({ items: rows.map((r) => r.data) })
+  const chatId = await currentChat(botId)
+  const rows = await db.select().from(items).where(and(eq(items.botId, botId), eq(items.chatId, chatId))).orderBy(asc(items.createdAt))
+  return c.json({ items: rows.map((r) => r.data), chatId })
 })
+
+// Past and current chats, newest activity first.
+app.get('/bots/:id/chats', async (c) => {
+  const botId = c.req.param('id')
+  if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
+  const current = await currentChat(botId)
+  const rows = await db.select({ id: chats.id, title: chats.title, updatedAt: chats.updatedAt }).from(chats).where(eq(chats.botId, botId)).orderBy(desc(chats.updatedAt)).limit(100)
+  return c.json(rows.map((r) => ({ ...r, current: r.id === current })))
+})
+
+// New chat or reopening a past one. The model then sees only that chat's messages (memory facts stay),
+// and connector approvals given "for this chat" end.
+async function switchChat(c: Ctx, botId: string, chatId: string | null) {
+  if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
+  if (await busyRun(botId)) return c.json({ error: 'The bot is still on a task. Stop it first.' }, 409)
+  if (chatId && !(await db.query.chats.findFirst({ where: and(eq(chats.id, chatId), eq(chats.botId, botId)) }))) return c.json({ error: 'Chat not found' }, 404)
+  const id = chatId ?? newId('c')
+  if (!chatId) await db.insert(chats).values({ id, botId })
+  await db.update(bots).set({ currentChatId: id, chatStartedAt: sql`now()`, chatGrants: [] }).where(eq(bots.id, botId))
+  await db.insert(audit).values({ botId, action: chatId ? 'chat-opened' : 'new-chat', detail: { chatId: id } })
+  return c.json({ chatId: id })
+}
+app.post('/bots/:id/new-chat', (c) => switchChat(c, c.req.param('id'), null))
+app.post('/bots/:id/chats/:chatId/open', (c) => switchChat(c, c.req.param('id'), c.req.param('chatId')))
 
 app.get('/bots/:id/memory', async (c) =>
   !(await getBot(c, c.req.param('id'))) ? c.json({ error: 'Unknown bot' }, 404) : c.json(await db.select({ id: memory.id, fact: memory.fact }).from(memory).where(eq(memory.botId, c.req.param('id'))).orderBy(desc(memory.createdAt))))
@@ -311,9 +347,35 @@ function streamRun(c: Context, botId: string, task: string | null, start: () => 
 }
 
 const recentChat = async (botId: string) => {
-  const rows = await db.select().from(items).where(and(eq(items.botId, botId), inArray(items.kind, ['user', 'bot']))).orderBy(desc(items.createdAt)).limit(20) // shortcut: last 20 messages as context; summarise older history when threads get long.
+  const chatId = await currentChat(botId)
+  const rows = await db.select().from(items).where(and(eq(items.botId, botId), inArray(items.kind, ['user', 'bot']), eq(items.chatId, chatId))).orderBy(desc(items.createdAt)).limit(20) // shortcut: last 20 messages as context; summarise older history when threads get long.
   return rows.reverse().map((r) => ({ role: r.kind === 'user' ? 'user' : 'assistant', content: String(r.data.text) }))
 }
+
+// Live updates for an open chat, whoever started the run (web, Telegram). Items as they change; 'state' when a run pauses or ends.
+app.get('/bots/:id/events', async (c) => {
+  const botId = c.req.param('id')
+  if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
+  return streamSSE(c, async (s) => {
+    const queue: BusEvent[] = []
+    let wake = () => {}
+    const on = (e: BusEvent) => { queue.push(e); wake() }
+    bus.on(botId, on)
+    s.onAbort(() => { bus.off(botId, on); wake() })
+    try {
+      for (;;) {
+        if (!queue.length) await new Promise<void>((r) => { wake = r; setTimeout(r, 15_000) })
+        if (s.aborted) return
+        const e = queue.shift()
+        if (!e) { await s.writeSSE({ event: 'ping', data: '{}' }); continue }
+        if (e.event === 'item') {
+          const row = await db.query.items.findFirst({ where: eq(items.id, e.itemId) })
+          if (row) await s.writeSSE({ event: 'item', data: JSON.stringify(row.data) })
+        } else if (e.event === 'done' || e.event === 'paused' || e.event === 'error') await s.writeSSE({ event: 'state', data: '{}' })
+      }
+    } finally { bus.off(botId, on) }
+  })
+})
 
 // Records the person's message and a queued run. The caller sends the job, so a web stream can subscribe first.
 async function newRun(userId: string, botId: string, text: string) {
@@ -323,10 +385,12 @@ async function newRun(userId: string, botId: string, text: string) {
 
   const runId = newId('run')
   const history = await recentChat(botId)
+  const chatId = await currentChat(botId)
   const itemId = newId('u')
-  await db.insert(items).values({ id: itemId, botId, runId, kind: 'user', data: { kind: 'user', id: itemId, text, time: hhmm() } })
-  await db.insert(runs).values({ id: runId, botId, messages: [...history, { role: 'user', content: text }] })
-  return { runId }
+  await db.insert(items).values({ id: itemId, botId, runId, chatId, kind: 'user', data: { kind: 'user', id: itemId, text, time: hhmm() } })
+  await db.insert(runs).values({ id: runId, botId, chatId, messages: [...history, { role: 'user', content: text }] })
+  await db.update(chats).set({ updatedAt: new Date(), title: sql`case when ${chats.title} = '' then ${text.slice(0, 80)} else ${chats.title} end` }).where(eq(chats.id, chatId))
+  return { runId, itemId }
 }
 
 app.post('/bots/:id/messages', async (c) => {
@@ -339,7 +403,7 @@ app.post('/bots/:id/messages', async (c) => {
 })
 
 // Decides a pending card once (atomic on status) and records it. The caller resumes the run.
-async function decide(userId: string, kind: 'approval' | 'takeover', id: string, status: string, channel: 'web' | 'telegram') {
+async function decide(userId: string, kind: 'approval' | 'takeover', id: string, status: string, channel: 'web' | 'telegram', forChat = false) {
   const [row] = await db.update(items)
     .set({ data: sql`jsonb_set(${items.data}, '{status}', to_jsonb(${status}::text))` })
     .where(and(eq(items.id, id), eq(items.kind, kind), sql`${items.data}->>'status' = 'pending'`,
@@ -351,13 +415,19 @@ async function decide(userId: string, kind: 'approval' | 'takeover', id: string,
     return { error: exists ? 'Already decided' : `${kind === 'approval' ? 'Approval' : 'Takeover'} not found`, code: exists ? 409 as const : 404 as const }
   }
   await db.insert(audit).values({ botId: row.botId, runId: row.runId, action: kind === 'approval' ? `approval-${status}` : 'takeover-handed-back', detail: { itemId: id, channel } })
+  // "Approve for this chat": later actions of this connector run without a card until the next New chat.
+  const connector = typeof row.data.connector === 'string' ? row.data.connector : null
+  if (forChat && status === 'approved' && connector) {
+    await db.update(bots).set({ chatGrants: sql`(select coalesce(jsonb_agg(distinct g), '[]'::jsonb) from jsonb_array_elements_text(${bots.chatGrants} || to_jsonb(${connector}::text)) g)` }).where(eq(bots.id, row.botId))
+    await db.insert(audit).values({ botId: row.botId, runId: row.runId, action: 'chat-grant', detail: { connector, itemId: id, channel } })
+  }
   return { row }
 }
 const resume = (row: typeof items.$inferSelect) => row.runId ? boss.send(JOB_RUN, { runId: row.runId }) : null
 
-async function decideCard(c: Ctx, kind: 'approval' | 'takeover', status: string) {
+async function decideCard(c: Ctx, kind: 'approval' | 'takeover', status: string, forChat = false) {
   const id = c.req.param('id')!
-  const r = await decide(c.get('userId'), kind, id, status, 'web')
+  const r = await decide(c.get('userId'), kind, id, status, 'web', forChat)
   if ('error' in r) return c.json({ error: r.error }, r.code)
   return streamRun(c, r.row.botId, null, async () => {
     bus.emit(r.row.botId, { botId: r.row.botId, event: 'item', itemId: id } satisfies BusEvent)
@@ -366,9 +436,9 @@ async function decideCard(c: Ctx, kind: 'approval' | 'takeover', status: string)
 }
 
 app.post('/approvals/:id', async (c) => {
-  const { decision } = await body<{ decision?: string }>(c)
+  const { decision, forChat } = await body<{ decision?: string; forChat?: boolean }>(c)
   if (decision !== 'approved' && decision !== 'denied') return c.json({ error: 'Decision must be approved or denied' }, 400)
-  return decideCard(c, 'approval', decision)
+  return decideCard(c, 'approval', decision, forChat === true)
 })
 
 app.post('/takeovers/:id/hand-back', (c) => decideCard(c, 'takeover', 'done'))
@@ -379,13 +449,13 @@ app.post('/bots/:id/stop', async (c) => {
   const botId = c.req.param('id')
   if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
   const stopped = await db.update(runs).set({ status: 'done', pending: null, error: 'Stopped by the person', updatedAt: new Date() })
-    .where(and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE]))).returning({ id: runs.id })
+    .where(and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE]))).returning({ id: runs.id, chatId: runs.chatId })
   if (!stopped.length) return c.json({ stopped: 0 })
   const ids = stopped.map((r) => r.id)
   await db.update(items).set({ data: sql`jsonb_set(${items.data}, '{status}', to_jsonb((case when ${items.kind} = 'approval' then 'denied' else 'done' end)::text))` })
     .where(and(inArray(items.runId, ids), inArray(items.kind, ['approval', 'takeover']), sql`${items.data}->>'status' = 'pending'`))
   const itemId = newId('b')
-  await db.insert(items).values({ id: itemId, botId, runId: ids[0], kind: 'bot', data: { kind: 'bot', id: itemId, text: 'Stopped. Tell me if you want me to try again.', time: hhmm() } })
+  await db.insert(items).values({ id: itemId, botId, runId: ids[0], chatId: stopped[0]!.chatId, kind: 'bot', data: { kind: 'bot', id: itemId, text: 'Stopped. Tell me if you want me to try again.', time: hhmm() } })
   await db.insert(audit).values(ids.map((runId) => ({ botId, runId, action: 'run-stopped', detail: {} })))
   await publish({ botId, event: 'done' }) // ends any open chat stream for this bot
   return c.json({ stopped: ids.length })
@@ -395,6 +465,7 @@ startTelegram({
   startRun: async (userId, botId, text) => {
     const r = await newRun(userId, botId, text)
     if (r.error !== undefined) return { error: r.error }
+    bus.emit(botId, { botId, event: 'item', itemId: r.itemId! } satisfies BusEvent) // show the phone message in an open web chat
     await boss.send(JOB_RUN, { runId: r.runId })
     return { ok: true }
   },
