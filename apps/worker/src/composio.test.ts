@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { openMcp, mcpCard } from './mcp.ts'
 import { gate } from './tools.ts'
+import { composioRisk } from '@henchly/core'
 
 afterEach(() => { vi.unstubAllGlobals(); delete process.env.COMPOSIO_API_KEY })
 
@@ -26,5 +27,13 @@ describe('Composio connectors', () => {
     expect(mcpCard('composio_slack_send_message', { text: 'hi' }).action).toBe('Slack: send message')
     expect(await mcp.call('composio_slack_send_message', { channel: 'C1', text: 'hi' }, true)).toBe('{"ok":true}')
     expect(calls.at(-1)).toMatchObject({ url: expect.stringContaining('/tools/execute/SLACK_SEND_MESSAGE'), body: { user_id: 'u1', arguments: { channel: 'C1', text: 'hi' } }, key: 'ck' })
+  })
+
+  it('treats a tool as a read only when no write word is in its name', () => {
+    for (const slug of ['GMAIL_FETCH_EMAILS', 'GOOGLECALENDAR_EVENTS_LIST_ALL_CALENDARS', 'GOOGLECALENDAR_FREE_BUSY_QUERY', 'LINKEDIN_GET_PERSON'])
+      expect(composioRisk(slug), slug).toBe('read')
+    for (const slug of ['GOOGLECALENDAR_CALENDAR_LIST_DELETE', 'GOOGLECALENDAR_CALENDAR_LIST_INSERT', 'GOOGLECALENDAR_CALENDAR_LIST_PATCH',
+      'GOOGLECALENDAR_EVENTS_INSTANCES', 'LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE', 'GMAIL_SEND_EMAIL', 'GMAIL_WHO_AM_I'])
+      expect(composioRisk(slug), slug).toBe('risky')
   })
 })

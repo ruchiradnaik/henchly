@@ -53,8 +53,12 @@ export async function composioConnected(userId: string): Promise<Set<string>> {
 
 // Composio marks no tool read-only, so risk comes from the action word in its slug.
 // Anything that is not plainly a read waits for the person's OK.
+// A write word anywhere wins, so CALENDAR_LIST_DELETE is not a read.
+const READ = /_(GET|LIST|SEARCH|FETCH|FIND|READ|RETRIEVE|QUERY|DESCRIBE|COUNT|LOOKUP|VIEW)(_|$)/
+const WRITE = /_(CREATE|INSERT|UPDATE|PATCH|PUT|POST|DELETE|REMOVE|SEND|REPLY|FORWARD|MODIFY|MOVE|TRASH|UNTRASH|ARCHIVE|ADD|SET|STOP|SYNC|DUPLICATE|SHARE|UPLOAD|REGISTER|INITIALIZE|EXECUTE|RUN|MARK|ACCEPT|DECLINE|INVITE|IMPORT|CLEAR|WATCH)(_|$)/
 export function composioRisk(slug: string): Risk {
-  return /_(GET|LIST|SEARCH|FETCH|FIND|READ|RETRIEVE|QUERY|DESCRIBE|COUNT|LOOKUP|VIEW)(_|$)/.test(slug.toUpperCase()) ? 'read' : 'risky'
+  const s = slug.toUpperCase()
+  return READ.test(s) && !WRITE.test(s) ? 'read' : 'risky'
 }
 
 export type ComposioTool = { slug: string; toolkit: string; description: string; inputSchema: Record<string, unknown>; risk: Risk }
