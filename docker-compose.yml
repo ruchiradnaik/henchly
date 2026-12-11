@@ -7,6 +7,8 @@ x-app: &app
   environment: &env
     DATABASE_URL: postgres://botyard:botyard@postgres:5432/botyard
     HENCHLY_MASTER_KEY: ${HENCHLY_MASTER_KEY:?Set HENCHLY_MASTER_KEY in .env}
+    COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-} # Composio apps: the api connects accounts, the worker runs tools
+    COMPOSIO_AUTH_CONFIGS: ${COMPOSIO_AUTH_CONFIGS:-}
 
 services:
   postgres:
