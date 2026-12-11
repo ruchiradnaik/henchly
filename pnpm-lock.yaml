@@ -41,6 +41,9 @@ importers:
       hono:
         specifier: ^5.0.0
         version: 5.0.0
+      jose:
+        specifier: ^6.3.1
+        version: 6.3.1
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -112,6 +115,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@1password/sdk':
+        specifier: 0.6.0
+        version: 0.6.0
       '@ai-sdk/anthropic':
         specifier: ^4.0.119
         version: 4.0.119(zod@4.6.7)
@@ -124,6 +130,9 @@ importers:
       '@ai-sdk/openai':
         specifier: ^4.0.133
         version: 4.0.133(zod@4.6.7)
+      '@ai-sdk/provider':
+        specifier: ^4.0.40
+        version: 4.0.40
       '@ai-sdk/xai':
         specifier: ^5.0.60
         version: 5.0.60(zod@4.6.7)
@@ -197,6 +206,12 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
 packages:
+
+  '@1password/sdk-core@0.6.0':
+    resolution: {integrity: sha512-2I+0iM+J3vbYeFMWnErO6nNImDt5lf+4vzpSIzmvYNb6zMgW+PcKUoUgqy5aDkM905aHgDKEp0DWG3kSBnGJ6g==}
+
+  '@1password/sdk@0.6.0':
+    resolution: {integrity: sha512-DepkV5h/qW0WtZIDrLJkBvbHnu+Fow80k0Ap3OJil+8C72EF7nRtHDmTgv8+HtQgohUf81k7D6MTw7mx9bR8qA==}
 
   '@ai-sdk/anthropic@4.0.119':
     resolution: {integrity: sha512-OsaXgzMyWbIjmzmy0eKi/gtkjyfRx7HWCKkNYTPOGe8SBnSzvQm+xPGW5FrA4Un8zr0jn1sAWikJj57AXT4Itg==}
@@ -2113,6 +2128,12 @@ packages:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
+  '@1password/sdk-core@0.6.0': {}
+
+  '@1password/sdk@0.6.0':
+    dependencies:
+      '@1password/sdk-core': 0.6.0
 
   '@ai-sdk/anthropic@4.0.119(zod@4.6.7)':
     dependencies:

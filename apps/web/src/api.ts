@@ -1,4 +1,4 @@
-export type Provider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter' | 'ollama'
+export type Provider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter' | 'ollama' | 'claude-code' | 'codex'
 export type Bot = {
   id: string; name: string; provider: Provider; model: string; job: string; state: 'idle' | 'working' | 'needs-you'; preview?: string
   baseUrl: string | null; skills: string[]; connectors: string[]; hasKey: boolean; isMain: boolean
@@ -85,6 +85,10 @@ async function stream(url: string, body: unknown, onEvent: (e: RunEvent) => void
 
 export const sendMessage = (botId: string, text: string, onEvent: (e: RunEvent) => void) =>
   stream(`/api/bots/${encodeURIComponent(botId)}/messages`, { text }, onEvent)
+
+// A voice note recorded in the app, as a data URL. The worker transcribes it with the bot's provider.
+export const sendVoice = (botId: string, audio: string, onEvent: (e: RunEvent) => void) =>
+  stream(`/api/bots/${encodeURIComponent(botId)}/voice`, { audio }, onEvent)
 
 // forChat: approve this connector (Gmail, Calendar) for the rest of the chat.
 export const decide = (approvalId: string, decision: 'approved' | 'denied', onEvent: (e: RunEvent) => void, forChat = false) =>

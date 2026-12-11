@@ -3,6 +3,7 @@ import { Plus, X } from 'lucide-react'
 import { connectGoogleTicket, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, type Bot, type BotInput, type Provider } from './api'
 import { avatarSVG, kindOf, KINDS } from './avatar'
 import { Routines } from './Routines'
+import { AgentSignIn, ComposioApps } from './Integrations'
 
 const PROVIDERS: { id: Provider; label: string; model: string }[] = [
   { id: 'anthropic', label: 'Anthropic', model: 'claude-sonnet-5-5' },
@@ -11,7 +12,10 @@ const PROVIDERS: { id: Provider; label: string; model: string }[] = [
   { id: 'xai', label: 'xAI', model: '' },
   { id: 'openrouter', label: 'OpenRouter', model: '' },
   { id: 'ollama', label: 'Ollama (local, no key)', model: 'qwen3' },
+  { id: 'claude-code', label: 'Claude Code (your account)', model: 'sonnet' },
+  { id: 'codex', label: 'Codex (your account)', model: 'default' },
 ]
+const CLI = ['claude-code', 'codex']
 
 type Draft = { name: string; description: string; instructions: string }
 
@@ -86,6 +90,7 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
   const nameKey = f.name.trim().toLowerCase()
   const kind = kindOf(KINDS[nameKey] ? nameKey : bot?.id ?? (f.name.trim() || 'primary'))
   const isOllama = f.provider === 'ollama'
+  const isCli = CLI.includes(f.provider)
 
   return (
     <dialog ref={ref} className="editor" onClose={onClose} aria-labelledby="editor-title">
@@ -109,13 +114,15 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
                 const p = PROVIDERS.find((x) => x.id === e.target.value)!
                 setF((o) => ({ ...o, provider: p.id, model: o.model && bot ? o.model : p.model }))
               }}>
-                {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                {PROVIDERS.filter((p) => desktop || !CLI.includes(p.id) || p.id === f.provider).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
               </select>
             </label>
             <label>Model<input required value={f.model} onChange={(e) => set('model', e.target.value)} placeholder="model id" /></label>
           </div>
           <div className="ed-row">
-            {isOllama
+            {isCli
+              ? <small>Runs {f.provider === 'codex' ? 'Codex' : 'Claude Code'} on this computer with your own account. Its own tools are off: it only plans, and Henchly's tools and approvals do the work. Model "default" uses the CLI's default.</small>
+              : isOllama
               ? <label>Ollama URL<input value={f.baseUrl ?? ''} onChange={(e) => set('baseUrl', e.target.value || null)} placeholder="http://localhost:11434/api" /></label>
               : <label>API key
                   <input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
@@ -124,6 +131,8 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
                 </label>}
           </div>
         </section>
+
+        {isCli && <section className="ed-group"><h3 id="ed-signin">Account</h3><AgentSignIn engine={f.provider as 'claude-code' | 'codex'} /></section>}
 
         <section className="ed-group">
           <h3 id="ed-skills">Skills</h3>
@@ -176,7 +185,7 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
                   )
                 })}
                 <div className="ed-row ed-fact"><span className="muted small">Google is connected for all your bots.</span>
-                  <button type="button" className="btn ghost" onClick={() => disconnectGoogle().then(() => { setGoogle({ ...google, connected: false }); set('connectors', []) })}>Disconnect</button>
+                  <button type="button" className="btn ghost" onClick={() => disconnectGoogle().then(() => { setGoogle({ ...google, connected: false }); set('connectors', f.connectors.filter((c) => c === 'vault')) })}>Disconnect</button>
                 </div>
               </>
             ) : (
@@ -192,10 +201,22 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
           </section>
         )}
 
+        <ComposioApps connectors={f.connectors} toggle={toggleConnector} />
+
+        {!desktop && (
+          <section className="ed-group">
+            <h3 id="ed-vault">1Password</h3>
+            <label className="ed-row ed-skill">
+              <span className="ed-skill-text"><b>Sign in with 1Password</b><small>The bot signs in to sites with the login saved for that site in your Henchly vault. It never sees the password. Needs OP_SERVICE_ACCOUNT_TOKEN in .env.</small></span>
+              <span className={`switch${f.connectors.includes('vault') ? ' on' : ''}`}><input type="checkbox" checked={f.connectors.includes('vault')} onChange={() => toggleConnector('vault')} /></span>
+            </label>
+          </section>
+        )}
+
         <section className="ed-group">
           <h3 id="ed-team">Team</h3>
           <label className="ed-row ed-skill">
-            <span className="ed-skill-text"><b>Main bot</b><small>Telegram messages go here first. It can hand tasks to your other bots and give you one answer. Only one bot is the main bot.</small></span>
+            <span className="ed-skill-text"><b>Main bot</b><small>Messages from Telegram, Slack, Teams and email go here first. It can hand tasks to your other bots and give you one answer. Only one bot is the main bot.</small></span>
             <span className={`switch${f.isMain ? ' on' : ''}`}><input type="checkbox" checked={f.isMain} onChange={() => set('isMain', !f.isMain)} /></span>
           </label>
         </section>
@@ -216,7 +237,7 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
 
         {msg && <p className={msg.ok ? 'muted small' : 'error'} role="status">{msg.text}</p>}
         <footer className="ed-foot">
-          {bot && <button type="button" className="btn ghost" disabled={busy || (!bot.hasKey && !isOllama)} onClick={test}>Test key</button>}
+          {bot && <button type="button" className="btn ghost" disabled={busy || (!bot.hasKey && !isOllama && !isCli)} onClick={test}>{isCli ? 'Test' : 'Test key'}</button>}
           <button className="btn primary" disabled={busy}>{bot ? 'Save' : 'Create bot'}</button>
         </footer>
       </form>

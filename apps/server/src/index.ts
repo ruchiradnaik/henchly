@@ -11,13 +11,18 @@ import { PgBoss } from 'pg-boss'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
   db, pool, migrateDb, bots, items, runs, chats, memory, audit, connections, routines, encryptSecret, decryptSecret, loadSkills, createSkill,
-  CHANNEL, JOB_RUN, JOB_KEY_TEST, JOB_ROUTINE, JOB_POLL, publish, newId, currentChat, handoffDone, type BusEvent, type Provider,
+  composioApps, CHANNEL, JOB_RUN, JOB_KEY_TEST, JOB_ROUTINE, JOB_POLL, JOB_EMAIL, publish, newId, currentChat, handoffDone, type BusEvent, type Provider,
 } from '@henchly/core'
-import { startTelegram, forward } from './telegram.ts'
+import { setChannelDeps, forward } from './channels.ts'
+import { startTelegram } from './telegram.ts'
+import { startSlack } from './slack.ts'
+import { startTeams } from './teams.ts'
 import { routineFields, checkRoutine, syncSchedule, type RoutineInput } from './routines.ts'
+import { agentRoutes, agentPublicRoutes } from './agents.ts'
 
 const DB_URL = process.env.DATABASE_URL ?? 'postgres://botyard:botyard@localhost:5432/botyard'
-const PROVIDERS: Provider[] = ['anthropic', 'openai', 'google', 'xai', 'openrouter', 'ollama']
+const PROVIDERS: Provider[] = ['anthropic', 'openai', 'google', 'xai', 'openrouter', 'ollama', 'claude-code', 'codex']
+const CLI_PROVIDERS: Provider[] = ['claude-code', 'codex'] // need the person's own CLI on this machine
 const SKILLS_DIR = process.env.HENCHLY_SKILLS_DIR ?? fileURLToPath(new URL('../../../skills', import.meta.url))
 await migrateDb()
 const { auth, enabledProviders } = await import('./auth.ts') // after migrations, so its tables exist
@@ -25,7 +30,7 @@ const { auth, enabledProviders } = await import('./auth.ts') // after migrations
 const boss = new PgBoss(DB_URL)
 boss.on('error', (e) => console.error('queue error:', e.message))
 await boss.start()
-for (const q of [JOB_RUN, JOB_KEY_TEST, JOB_ROUTINE, JOB_POLL]) await boss.createQueue(q)
+for (const q of [JOB_RUN, JOB_KEY_TEST, JOB_ROUTINE, JOB_POLL, JOB_EMAIL]) await boss.createQueue(q)
 
 // Worker events arrive over Postgres NOTIFY and fan out per bot.
 const bus = new EventEmitter().setMaxListeners(0)
@@ -132,6 +137,11 @@ app.get('/connect/google/callback', async (c) => {
   return back('connected')
 })
 
+// Teams signs its own calls (Bot Framework token), so its endpoint sits before the session check.
+startTeams(app)
+
+agentPublicRoutes(app, { desktop: DESKTOP, appBase: (process.env.BETTER_AUTH_URL ?? 'http://localhost:5173').replace(/\/$/, ''), page })
+
 // Everything else needs a signed-in user, and only sees that user's bots.
 app.use('*', async (c, next) => {
   const s = await auth.api.getSession({ headers: c.req.raw.headers })
@@ -157,12 +167,13 @@ const getBot = (c: Ctx, id: string) => db.query.bots.findFirst({ where: and(eq(b
 
 type Ctx = Context<{ Variables: { userId: string } }>
 type BotInput = { name?: string; job?: string; provider?: string; model?: string; baseUrl?: string | null; apiKey?: string; skills?: string[]; connectors?: string[]; isMain?: boolean }
-const CONNECTORS = ['gmail', 'calendar']
+const CONNECTORS = ['gmail', 'calendar', 'vault']
 async function botFields(b: BotInput, creating: boolean) {
   const out: Partial<typeof bots.$inferInsert> = {}
   if (creating || b.name !== undefined) { if (!b.name?.trim()) throw new Error('Name is required'); out.name = b.name.trim() }
   if (b.job !== undefined) out.job = b.job.trim()
-  if (creating || b.provider !== undefined) { if (!PROVIDERS.includes(b.provider as Provider)) throw new Error(`Provider must be one of ${PROVIDERS.join(', ')}`); out.provider = b.provider as Provider }
+  if (creating || b.provider !== undefined) { if (!PROVIDERS.includes(b.provider as Provider)) throw new Error(`Provider must be one of ${PROVIDERS.join(', ')}`); out.provider = b.provider as Provider
+    if (CLI_PROVIDERS.includes(out.provider) && !DESKTOP) throw new Error('Claude Code and Codex bots run only in the desktop app.') }
   if (creating || b.model !== undefined) { if (!b.model?.trim()) throw new Error('Model is required'); out.model = b.model.trim() }
   if (b.baseUrl !== undefined) out.baseUrl = b.baseUrl?.trim() || null
   if (b.apiKey?.trim()) out.keyEnc = encryptSecret(b.apiKey.trim())
@@ -173,7 +184,7 @@ async function botFields(b: BotInput, creating: boolean) {
     out.skills = b.skills
   }
   if (b.connectors !== undefined) {
-    const bad = b.connectors.filter((x) => !CONNECTORS.includes(x))
+    const bad = b.connectors.filter((x) => !CONNECTORS.includes(x) && !(x.startsWith('composio:') && composioApps().has(x.slice(9))))
     if (bad.length) throw new Error(`Unknown connectors: ${bad.join(', ')}`)
     out.connectors = [...new Set(b.connectors)]
   }
@@ -223,6 +234,7 @@ app.post('/skills', async (c) => {
 const G = { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET }
 const APP_BASE = (process.env.BETTER_AUTH_URL ?? 'http://localhost:5173').replace(/\/$/, '')
 const G_REDIRECT = `${APP_BASE}/api/connect/google/callback`
+agentRoutes(app, { desktop: DESKTOP, appBase: APP_BASE }) // Claude/Codex sign-in, Composio apps
 const G_SCOPES = ['gmail.readonly', 'gmail.compose', 'calendar.calendarlist.readonly', 'calendar.events', 'calendar.events.freebusy'].map((s) => `https://www.googleapis.com/auth/${s}`)
 
 app.get('/connections', async (c) => {
@@ -251,7 +263,8 @@ app.post('/connect/google/ticket', (c) => {
 // Disconnect: forget the token and ask Google to revoke it (best effort).
 app.delete('/connections/google', async (c) => {
   const [row] = await db.delete(connections).where(and(eq(connections.userId, c.get('userId')), eq(connections.provider, 'google'))).returning()
-  await db.update(bots).set({ connectors: [] }).where(eq(bots.userId, c.get('userId')))
+  // Only the Google connectors go; Composio apps and 1Password stay.
+  await db.update(bots).set({ connectors: sql`coalesce((select jsonb_agg(x) from jsonb_array_elements_text(${bots.connectors}) x where x not in ('gmail', 'calendar')), '[]'::jsonb)` }).where(eq(bots.userId, c.get('userId')))
   if (row) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: decryptSecret(row.refreshEnc) }) }).catch(() => {})
   return c.json({ ok: true })
 })
@@ -458,7 +471,8 @@ app.post('/routines/:id/run', async (c) => {
 })
 
 // Records the person's message and a queued run. The caller sends the job, so a web stream can subscribe first.
-async function newRun(userId: string, botId: string, text: string) {
+// audio: a voice note (data URL) that the worker turns into text before the model sees the message.
+async function newRun(userId: string, botId: string, text: string, audio?: string) {
   if (!(await db.query.bots.findFirst({ where: and(eq(bots.id, botId), eq(bots.userId, userId)) }))) return { error: 'Unknown bot', code: 404 as const }
   const busy = await db.query.runs.findFirst({ where: and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE])) })
   if (busy) return { error: busy.status === 'waiting' ? 'The bot is waiting for you. Answer its card first' : 'The bot is still working', code: 409 as const }
@@ -467,8 +481,8 @@ async function newRun(userId: string, botId: string, text: string) {
   const history = await recentChat(botId)
   const chatId = await currentChat(botId)
   const itemId = newId('u')
-  await db.insert(items).values({ id: itemId, botId, runId, chatId, kind: 'user', data: { kind: 'user', id: itemId, text, time: hhmm() } })
-  await db.insert(runs).values({ id: runId, botId, chatId, messages: [...history, { role: 'user', content: text }] })
+  await db.insert(items).values({ id: itemId, botId, runId, chatId, kind: 'user', data: { kind: 'user', id: itemId, text, time: hhmm(), ...(audio && { voice: true }) } })
+  await db.insert(runs).values({ id: runId, botId, chatId, audio: audio ?? null, messages: [...history, { role: 'user', content: text }] })
   await db.update(chats).set({ updatedAt: new Date(), title: sql`case when ${chats.title} = '' then ${text.slice(0, 80)} else ${chats.title} end` }).where(eq(chats.id, chatId))
   return { runId, itemId }
 }
@@ -482,8 +496,19 @@ app.post('/bots/:id/messages', async (c) => {
   return streamRun(c, botId, text, () => boss.send(JOB_RUN, { runId: r.runId }))
 })
 
+// A voice note from the app's mic button. Same as a message once the worker has transcribed it.
+const VOICE = /^data:audio\/[\w.+-]+(;codecs=[\w.,-]+)?;base64,[A-Za-z0-9+/=]+$/
+app.post('/bots/:id/voice', async (c) => {
+  const botId = c.req.param('id')
+  const audio = (await body<{ audio?: string }>(c)).audio
+  if (typeof audio !== 'string' || audio.length > 2_800_000 || !VOICE.test(audio)) return c.json({ error: 'Send a voice note under two minutes' }, 400)
+  const r = await newRun(c.get('userId'), botId, '🎤 Voice note', audio)
+  if ('error' in r) return c.json({ error: r.error }, r.code)
+  return streamRun(c, botId, 'Voice note', () => boss.send(JOB_RUN, { runId: r.runId }))
+})
+
 // Decides a pending card once (atomic on status) and records it. The caller resumes the run.
-async function decide(userId: string, kind: 'approval' | 'takeover', id: string, status: string, channel: 'web' | 'telegram', forChat = false) {
+async function decide(userId: string, kind: 'approval' | 'takeover', id: string, status: string, channel: string, forChat = false) {
   const [row] = await db.update(items)
     .set({ data: sql`jsonb_set(${items.data}, '{status}', to_jsonb(${status}::text))` })
     .where(and(eq(items.id, id), eq(items.kind, kind), sql`${items.data}->>'status' = 'pending'`,
@@ -544,21 +569,23 @@ app.post('/bots/:id/stop', async (c) => {
   return c.json({ stopped: ids.length })
 })
 
-startTelegram({
-  startRun: async (userId, botId, text) => {
-    const r = await newRun(userId, botId, text)
+setChannelDeps({
+  startRun: async (userId, botId, text, audio) => {
+    const r = await newRun(userId, botId, text, audio)
     if (r.error !== undefined) return { error: r.error }
     bus.emit(botId, { botId, event: 'item', itemId: r.itemId! } satisfies BusEvent) // show the phone message in an open web chat
     await boss.send(JOB_RUN, { runId: r.runId })
     return { ok: true }
   },
-  decide: async (userId, kind, id, status) => {
-    const r = await decide(userId, kind, id, status, 'telegram')
+  decide: async (userId, kind, id, status, channel) => {
+    const r = await decide(userId, kind, id, status, channel)
     if (r.error !== undefined) return { error: r.error }
     await resume(r.row)
     return { ok: true }
   },
 })
+startTelegram()
+startSlack()
 
 const port = Number(process.env.API_PORT ?? 8787)
 // Desktop app: the API also serves the built web app, so pages and /api share one origin (cookies, OAuth callbacks).

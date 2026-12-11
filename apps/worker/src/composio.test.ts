@@ -1,0 +1,30 @@
+// Composio apps through the connector layer, with Composio's API faked.
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { openMcp, mcpCard } from './mcp.ts'
+import { gate } from './tools.ts'
+
+afterEach(() => { vi.unstubAllGlobals(); delete process.env.COMPOSIO_API_KEY })
+
+describe('Composio connectors', () => {
+  it('loads an app’s tools, gates writes, and runs calls for the person', async () => {
+    process.env.COMPOSIO_API_KEY = 'ck'
+    process.env.COMPOSIO_AUTH_CONFIGS = 'slack:ac_1'
+    const calls: { url: string; body?: any; key?: string }[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, body: init.body && JSON.parse(String(init.body)), key: (init.headers as any)['x-api-key'] })
+      if (url.includes('/tools?')) return Response.json({ items: [
+        { slug: 'SLACK_LIST_CHANNELS', name: 'List channels', input_parameters: { type: 'object', properties: {} } },
+        { slug: 'SLACK_SEND_MESSAGE', name: 'Send message', input_parameters: { type: 'object', properties: { channel: { type: 'string' }, text: { type: 'string' } } } },
+      ] })
+      return Response.json({ successful: true, data: { ok: true } })
+    })
+    const mcp = (await openMcp({ userId: 'u1', connectors: ['composio:slack', 'composio:notion'] }))!
+    expect([...mcp.tools.keys()]).toEqual(['composio_slack_list_channels', 'composio_slack_send_message']) // notion is not configured
+    expect(gate({ toolCallId: '1', toolName: 'composio_slack_list_channels', input: {} }, mcp.tools).kind).toBe('run')
+    const send = gate({ toolCallId: '2', toolName: 'composio_slack_send_message', input: { channel: 'C1', text: 'hi' } }, mcp.tools)
+    expect(send.kind).toBe('approve')
+    expect(mcpCard('composio_slack_send_message', { text: 'hi' }).action).toBe('Slack: send message')
+    expect(await mcp.call('composio_slack_send_message', { channel: 'C1', text: 'hi' }, true)).toBe('{"ok":true}')
+    expect(calls.at(-1)).toMatchObject({ url: expect.stringContaining('/tools/execute/SLACK_SEND_MESSAGE'), body: { user_id: 'u1', arguments: { channel: 'C1', text: 'hi' } }, key: 'ck' })
+  })
+})

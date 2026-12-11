@@ -26,12 +26,13 @@ if (!triple || !TARGETS[triple]) throw new Error(`Unsupported target ${triple}. 
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 
-// 1. API + worker as one ESM file. pg-native is an optional pg add-on we never use.
+// 1. API + worker as one ESM file.
 await build({
   entryPoints: [join(here, 'sidecar.ts')],
   outfile: join(out, 'henchly.mjs'),
   bundle: true, platform: 'node', format: 'esm', target: 'node24',
-  external: ['pg-native'],
+  // pg-native: optional pg add-on we never use. @1password/sdk: loads a .wasm beside itself; vault_login says it is unavailable.
+  external: ['pg-native', '@1password/sdk'],
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   logLevel: 'warning',
 })

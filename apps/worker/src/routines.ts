@@ -54,11 +54,11 @@ export async function startRoutine(routineId: string, why: Reason, enqueue: (run
 }
 
 // Walks parsed JSON and calls f on every object.
-function walk(v: unknown, f: (o: Record<string, any>, key: string) => void, key = '') {
+export function walk(v: unknown, f: (o: Record<string, any>, key: string) => void, key = '') {
   if (Array.isArray(v)) for (const x of v) walk(x, f, key)
   else if (v && typeof v === 'object') { f(v as Record<string, any>, key); for (const [k, x] of Object.entries(v)) walk(x, f, k) }
 }
-const parse = (text: string) => { try { return JSON.parse(text) } catch { return null } }
+export const parse = (text: string) => { try { return JSON.parse(text) } catch { return null } }
 
 // Thread ids in a gmail search_threads result. The tool returns text; JSON when it can be parsed, else ids by pattern.
 // shortcut: Google does not document the result shape; checked against JSON with threadId or threads[].id only.

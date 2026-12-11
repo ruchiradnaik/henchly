@@ -1,8 +1,8 @@
 import Markdown from 'react-markdown'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, Brain, Check, FileText, Globe, History, Loader, Mail, Menu, Users, MessageSquarePlus, MonitorUp, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings, Square, Sun, X, LogOut } from 'lucide-react'
+import { ArrowUp, Brain, Check, FileText, Globe, History, Loader, Mail, Menu, Mic, Users, MessageSquarePlus, MonitorUp, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings, Square, Sun, X, LogOut } from 'lucide-react'
 import { currentTheme, toggleTheme } from './theme'
-import { decide, getBots, getChats, getThread, handBack, newChat, openChat, sendMessage, stopBot, type Chat, type Bot, type Item, type RunEvent } from './api'
+import { decide, getBots, getChats, getThread, handBack, newChat, openChat, sendMessage, sendVoice, stopBot, type Chat, type Bot, type Item, type RunEvent } from './api'
 import { BotEditor } from './BotEditor'
 import { signOut } from './Login'
 import { avatarSVG, kindOf, KINDS } from './avatar'
@@ -57,6 +57,8 @@ export function App() {
   const [editing, setEditing] = useState<Bot | 'new' | null>(null)
   const endRef = useRef<HTMLLIElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const recorder = useRef<MediaRecorder | null>(null)
+  const [recording, setRecording] = useState(false)
   const screenRef = useRef<HTMLElement>(null)
 
   const bot = bots?.find((b) => b.id === activeId)
@@ -147,6 +149,38 @@ export function App() {
       setBusy(false); setThinking(null)
       inputRef.current?.focus()
     }
+  }
+
+  // Mic button: press to record, press again (or wait two minutes) to send the voice note.
+  async function toggleVoice() {
+    if (recorder.current) return recorder.current.stop()
+    if (busy || !bot) return
+    let rec: MediaRecorder
+    try { rec = new MediaRecorder(await navigator.mediaDevices.getUserMedia({ audio: true })) }
+    catch { return setError('Henchly cannot use the microphone. Allow it in your browser or system settings.') }
+    const chunks: Blob[] = []
+    const limit = setTimeout(() => rec.stop(), 120_000)
+    rec.ondataavailable = (e) => chunks.push(e.data)
+    rec.onstop = () => {
+      clearTimeout(limit)
+      rec.stream.getTracks().forEach((t) => t.stop())
+      recorder.current = null; setRecording(false)
+      const r = new FileReader()
+      r.onload = () => void sendAudio(String(r.result))
+      r.readAsDataURL(new Blob(chunks, { type: rec.mimeType }))
+    }
+    rec.start(); recorder.current = rec; setRecording(true); setError(null)
+  }
+
+  async function sendAudio(audio: string) {
+    setBusy(true)
+    try {
+      await sendVoice(activeId, audio, onRun)
+      setItems((await getThread(activeId)).items)
+      await refreshBots()
+    } catch (err) {
+      setError(`${(err as Error).message}. Your voice note was not sent.`)
+    } finally { setBusy(false); setThinking(null) }
   }
 
   function onRun(ev: RunEvent) {
@@ -294,6 +328,12 @@ export function App() {
             <label htmlFor="task" className="sr-only">Message {bot?.name}</label>
             <textarea id="task" ref={inputRef} rows={1} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey}
               placeholder={bot ? `Message ${bot.name}` : 'Message a bot'} disabled={!bot} />
+            {!draft.trim() && typeof MediaRecorder !== 'undefined' && (
+              <button type="button" className={`mic${recording ? ' on' : ''}`} onClick={toggleVoice} disabled={(busy && !recording) || !bot}
+                aria-label={recording ? 'Stop and send voice note' : 'Record a voice note'} aria-pressed={recording}>
+                {recording ? <Square size={14} /> : <Mic size={18} />}
+              </button>
+            )}
             <button className="send" disabled={!draft.trim() || busy || !bot} aria-label="Send">
               {busy ? <Loader size={18} className="spin" /> : <ArrowUp size={18} />}
             </button>

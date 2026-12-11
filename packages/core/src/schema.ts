@@ -51,7 +51,8 @@ export const verification = pgTable('verification', {
   updatedAt: updated(),
 })
 
-export type Provider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter' | 'ollama'
+// claude-code and codex run the person's own CLI login on this machine (desktop app only).
+export type Provider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter' | 'ollama' | 'claude-code' | 'codex'
 
 export const bots = pgTable('bots', {
   id: text('id').primaryKey(),
@@ -72,10 +73,11 @@ export const bots = pgTable('bots', {
   createdAt: created(),
 })
 
-// A person's link to an outside account (Google for Gmail and Calendar). The refresh token is AES-256-GCM, like bot keys.
+// A person's link to an outside account: Google (Gmail and Calendar), or Claude (the `claude setup-token` token for Claude Code bots).
+// The secret in refresh_enc is AES-256-GCM, like bot keys.
 export const connections = pgTable('connections', {
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  provider: text('provider').$type<'google'>().notNull(),
+  provider: text('provider').$type<'google' | 'claude'>().notNull(),
   refreshEnc: text('refresh_enc').notNull(),
   scopes: text('scopes').notNull().default(''),
   createdAt: created(),
@@ -114,7 +116,18 @@ export const runs = pgTable('runs', {
   error: text('error'),
   routineId: text('routine_id'), // set when a routine started this run
   parentRunId: text('parent_run_id'), // set when another bot handed this run over with ask_bot
+  audio: text('audio'), // voice note (base64 data URL) waiting to be transcribed by the worker; cleared once it is text
+  origin: jsonb('origin').$type<RunOrigin>(), // set when the email channel started this run, so the worker answers by email
   createdAt: created(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type RunOrigin = { channel: 'email'; threadId: string; to: string; subject: string }
+
+// Small per-channel state that must survive a restart: Teams conversation references, email channel seen ids.
+export const channelState = pgTable('channel_state', {
+  key: text('key').primaryKey(), // e.g. teams:<aad object id>, email:<user id>
+  data: jsonb('data').$type<Record<string, any>>().notNull().default({}),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 

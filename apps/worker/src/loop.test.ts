@@ -1,11 +1,12 @@
 // Integration: needs Postgres (docker compose up postgres). Uses a mocked model, no sandbox.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { MockLanguageModelV4 } from 'ai/test'
+import { MockLanguageModelV4, MockTranscriptionModelV4 } from 'ai/test'
 import { eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
-import { db, pool, migrateDb, users, bots, runs, items, audit, memory, chats, routines } from '@henchly/core'
+import { db, pool, migrateDb, users, bots, runs, items, audit, memory, chats, routines, connections, channelState } from '@henchly/core'
 import { runRun, setEnqueue } from './loop.ts'
 import { startRoutine, pollTriggers } from './routines.ts'
+import { pollEmail, FOOTER } from './email.ts'
 
 const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 5, text: 5, reasoning: 0 } }
 const calls = (...cs: [string, unknown][]) => ({
@@ -234,5 +235,55 @@ describe('agent loop', () => {
       await db.update(bots).set({ isMain: false }).where(eq(bots.id, botId))
       await db.delete(bots).where(eq(bots.id, helper))
     }
+  })
+  it('turns a voice note into the message before the model runs, and drops the audio', async () => {
+    await db.update(runs).set({ status: 'done' }).where(eq(runs.botId, botId))
+    const runId = await newRun('🎤 Voice note', { audio: 'data:audio/ogg;base64,T2dnUw==' })
+    await db.insert(items).values({ id: `u_${runId}`, botId, runId, kind: 'user', data: { kind: 'user', id: `u_${runId}`, text: '🎤 Voice note', voice: true } })
+    let heard = ''
+    const transcriber = new MockTranscriptionModelV4({ doGenerate: async (o: any) => { heard = Buffer.from(o.audio).toString(); return { text: 'Remind me to call Sam', segments: [], language: 'en', durationInSeconds: 2, warnings: [], response: { timestamp: new Date(), modelId: 'mock', headers: {} } } as any } })
+    const model = new MockLanguageModelV4({ doGenerate: [text('Okay.')] })
+    await runRun(runId, { model, transcriber })
+    expect(heard).toBe('OggS')
+    expect(JSON.stringify(model.doGenerateCalls[0]!.prompt)).toContain('Remind me to call Sam')
+    const r = await runOf(runId)
+    expect(r).toMatchObject({ status: 'done', audio: null })
+    expect((await db.query.items.findFirst({ where: eq(items.id, `u_${runId}`) }))!.data).toMatchObject({ text: '🎤 Remind me to call Sam', voice: true })
+  })
+
+  it('email channel: only new mail to yourself starts a run, and the answer is emailed into the thread', async () => {
+    process.env.HENCHLY_EMAIL_CHANNEL = 'on'
+    await db.update(runs).set({ status: 'done' }).where(eq(runs.botId, botId))
+    await db.insert(connections).values({ userId: 'owner', provider: 'google', refreshEnc: 'x' }).onConflictDoNothing()
+    await db.delete(channelState).where(eq(channelState.key, 'email:owner'))
+    const msg = (id: string, subject: string, body: string, labels = ['SENT']) => ({ id, labelIds: labels, sender: 'Owner <owner@localhost>', toRecipients: ['owner@localhost'], subject, plaintextBody: body })
+    let thread: any[] = [msg('m_old', 'Henchly: old errand', 'from before')]
+    const sent: any[] = []
+    const open = async () => ({
+      tools: new Map(),
+      call: async (name: string, input: any, approved?: boolean) => {
+        if (name === 'gmail_search_threads') return JSON.stringify({ threads: [{ id: 't1' }] })
+        if (name === 'gmail_get_thread') return JSON.stringify({ id: 't1', messages: thread })
+        if (name === 'gmail_send_message') { sent.push({ input, approved }); return '{}' }
+        throw new Error(name)
+      },
+      close: async () => {},
+    })
+    const queued: string[] = []
+    const enqueue = async (id: string) => { queued.push(id) }
+    await pollEmail(enqueue, open as any)
+    expect(queued).toEqual([]) // first look: existing mail is not an errand
+
+    thread = [...thread, msg('m_new', 'Henchly Test: find a dentist', 'near the office'), msg('m_spoof', 'Henchly: spoof', 'x', ['INBOX'])]
+    await pollEmail(enqueue, open as any)
+    await pollEmail(enqueue, open as any) // seen: no second run
+    expect(queued).toHaveLength(1)
+    const r = await runOf(queued[0]!)
+    expect(r.origin).toEqual({ channel: 'email', threadId: 't1', to: 'owner@localhost', subject: 'Henchly Test: find a dentist' })
+    expect(JSON.stringify(r.messages)).toContain('find a dentist\\n\\nnear the office')
+
+    await runRun(r.id, { model: new MockLanguageModelV4({ doGenerate: [text('Dr. Lee, 5 min away.')] }), openEmail: open as any })
+    expect(sent).toEqual([{ approved: true, input: { to: ['owner@localhost'], subject: 'Re: Henchly Test: find a dentist', body: `Dr. Lee, 5 min away.\n\n${FOOTER}`, replyThreadId: 't1' } }])
+    await db.delete(connections).where(eq(connections.userId, 'owner'))
   })
 })

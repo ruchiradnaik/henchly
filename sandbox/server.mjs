@@ -94,6 +94,29 @@ const tools = {
     }
     return read()
   },
+  // Called by the worker only (the model has no tool of this name): types a 1Password login into the open page.
+  // `origin` is the page the worker matched the login to; if the page has moved since, nothing is typed.
+  // Secrets are never returned: password fields are left out of read(), and the code field is not echoed.
+  async vault_fill({ origin, username, password, code }) {
+    const p = await page()
+    if (new URL(p.url()).origin !== origin) throw new Error('The page changed before the login could be filled. Read the page and try again.')
+    const filled = []
+    const fill = async (selector, value, what) => {
+      if (!value) return
+      const loc = p.locator(selector).filter({ visible: true }).first()
+      if (!(await loc.count())) return
+      const attrs = await loc.evaluate((n) => [n.getAttribute('autocomplete'), n.name, n.id, n.getAttribute('placeholder'), n.getAttribute('aria-label')].join(' '))
+      if (/\bcc-/.test(attrs) || PAYMENT_FIELD.test(attrs)) return // never into payment fields, whatever the selector matched
+      await loc.fill(String(value), { timeout: 10000 })
+      filled.push(what)
+    }
+    await fill('input[autocomplete=username], input[type=email], input[name*=user i], input[name*=login i], input[name*=email i], input[id*=user i], input[id*=email i]', username, 'username')
+    await fill('input[type=password]', password, 'password')
+    await fill('input[autocomplete=one-time-code], input[name*=otp i], input[name*=totp i], input[id*=otp i], input[name*=code i][inputmode=numeric]', code, 'one-time code')
+    if (!filled.length) throw new Error('No sign-in fields on this page. Open the sign-in page first.')
+    const { controls, ...rest } = await read()
+    return { ...rest, controls: controls.map((c) => c.replace(/ value="[^"]*"$/, '')), filled }
+  },
   async files_read({ path }) { return { content: (await readFile(inWorkspace(path), 'utf8')).slice(0, 20000) } },
   async files_write({ path, content }) {
     const full = inWorkspace(path)

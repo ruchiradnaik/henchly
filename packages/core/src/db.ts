@@ -27,6 +27,7 @@ export const JOB_RUN = 'run'
 export const JOB_KEY_TEST = 'key-test'
 export const JOB_ROUTINE = 'routine' // data: { routineId, manual? }; one pg-boss schedule per scheduled routine, key = routine id
 export const JOB_POLL = 'routine-poll' // every 5 minutes: email and meeting triggers
+export const JOB_EMAIL = 'email-poll' // every minute: the email channel (HENCHLY_EMAIL_CHANNEL=on)
 
 export const newId = (p: string) => `${p}_${randomUUID().slice(0, 8)}`
 

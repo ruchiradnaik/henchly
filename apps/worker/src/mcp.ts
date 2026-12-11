@@ -2,7 +2,7 @@
 // and their risk is set here, never by the server or the model.
 import { createMCPClient, ElicitationRequestSchema, type MCPClient } from '@ai-sdk/mcp'
 import { and, eq } from 'drizzle-orm'
-import { db, connections, decryptSecret, type bots } from '@henchly/core'
+import { db, connections, decryptSecret, composioOn, composioApps, composioTools, composioExecute, type bots } from '@henchly/core'
 import type { Risk } from './tools.ts'
 
 export const CONNECTORS = {
@@ -25,7 +25,8 @@ export const CONNECTORS = {
 export type Connector = keyof typeof CONNECTORS
 
 // One remote tool as the model sees it: name is `<connector>_<tool>`, e.g. gmail_send_message.
-export type McpTool = { connector: Connector; remote: string; risk: Risk; description: string; inputSchema: Record<string, unknown> }
+// Composio tools: connector `composio:<app>`, name `composio_<slug>`, e.g. composio_slack_send_message.
+export type McpTool = { connector: Connector | `composio:${string}`; remote: string; risk: Risk; description: string; inputSchema: Record<string, unknown> }
 export type Mcp = { tools: Map<string, McpTool>; call: (name: string, input: Record<string, unknown>, approved?: boolean) => Promise<unknown>; close: () => Promise<void> }
 
 // Swaps the stored refresh token for a one-hour access token. The worker never stores the access token.
@@ -62,8 +63,30 @@ export function confirmForm(schema: any): Record<string, unknown> | null {
 // Opens the bot's connectors for one run. Returns null when it has none.
 export async function openMcp(bot: Pick<typeof bots.$inferSelect, 'userId' | 'connectors'>): Promise<Mcp | null> {
   const wanted = bot.connectors.filter((c): c is Connector => Object.hasOwn(CONNECTORS, c))
-  if (!wanted.length) return null
-  const token = await accessToken(bot.userId)
+  const apps = composioOn() ? bot.connectors.filter((c) => c.startsWith('composio:') && composioApps().has(c.slice(9))) : []
+  if (!wanted.length && !apps.length) return null
+  const google = wanted.length ? await openGoogle(bot.userId, wanted) : null
+  const tools = new Map(google?.tools)
+  for (const app of apps) {
+    const list = await composioTools(app.slice(9)).catch((err) => { throw new Error(`Could not load ${app.slice(9)} from Composio: ${(err as Error).message}`) })
+    for (const t of list) {
+      const name = `composio_${t.slug.toLowerCase()}`
+      if (name.length <= 64) tools.set(name, { connector: app as `composio:${string}`, remote: t.slug, risk: t.risk, description: t.description, inputSchema: t.inputSchema })
+    }
+  }
+  return {
+    tools,
+    async call(name, input, approved = false) {
+      const t = tools.get(name)!
+      if (t.connector.startsWith('composio:')) return composioExecute(bot.userId, t.remote, input) // risky ones reach here only after the gate's approval
+      return google!.call(name, input, approved)
+    },
+    close: async () => { await google?.close() },
+  }
+}
+
+async function openGoogle(userId: string, wanted: Connector[]): Promise<Mcp> {
+  const token = await accessToken(userId)
   const clients = new Map<Connector, MCPClient>()
   const tools = new Map<string, McpTool>()
   let approvedNow = false // true only during an approved call
@@ -92,7 +115,7 @@ export async function openMcp(bot: Pick<typeof bots.$inferSelect, 'userId' | 'co
     async call(name, input, approved = false) {
       const t = tools.get(name)!
       approvedNow = approved && t.risk === 'risky'
-      const r = await clients.get(t.connector)!.callTool({ name: t.remote, arguments: input }).finally(() => { approvedNow = false })
+      const r = await clients.get(t.connector as Connector)!.callTool({ name: t.remote, arguments: input }).finally(() => { approvedNow = false })
       const text = ((r.content ?? []) as any[]).map((p) => (p.type === 'text' ? p.text : `[${p.type}]`)).join('\n')
       if (r.isError) throw new Error(text.slice(0, 500) || `${name} failed`)
       return text
@@ -103,8 +126,13 @@ export async function openMcp(bot: Pick<typeof bots.$inferSelect, 'userId' | 'co
 
 // Plain-language card for a risky remote call: the exact inputs, so the person sees what will be sent.
 export function mcpCard(name: string, input: Record<string, unknown>) {
+  const details = Object.entries(input).map(([k, v]) => `${k}: ${(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 300)}`)
+  if (name.startsWith('composio_')) {
+    const [app = '', ...rest] = name.slice(9).split('_')
+    const App = app.charAt(0).toUpperCase() + app.slice(1)
+    return { action: `${App}: ${rest.join(' ')}`, summary: `The bot wants to ${rest.join(' ')} with your ${App} account.`, details }
+  }
   const [connector, ...rest] = name.split('_')
   const action = `${connector === 'gmail' ? 'Gmail' : 'Calendar'}: ${rest.join(' ')}`
-  const details = Object.entries(input).map(([k, v]) => `${k}: ${(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 300)}`)
   return { action, summary: `The bot wants to ${rest.join(' ')} with your Google account.`, details }
 }

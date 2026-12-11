@@ -1,0 +1,17 @@
+import { describe, it, expect } from 'vitest'
+import { composioRisk, composioApps, stripAnsi, CLAUDE_TOKEN_RE } from './index.ts'
+
+describe('Composio and sign-in helpers', () => {
+  it('only plain reads run without approval', () => {
+    for (const s of ['SLACK_LIST_CHANNELS', 'NOTION_SEARCH_PAGES', 'GITHUB_GET_A_REPOSITORY', 'GMAIL_FETCH_EMAILS']) expect(composioRisk(s)).toBe('read')
+    for (const s of ['SLACK_SEND_MESSAGE', 'GITHUB_CREATE_AN_ISSUE', 'NOTION_DELETE_BLOCK', 'GMAIL_TARGET_LISTENER', 'SOMETHING_UNKNOWN']) expect(composioRisk(s)).toBe('risky')
+  })
+  it('reads COMPOSIO_AUTH_CONFIGS', () => {
+    process.env.COMPOSIO_AUTH_CONFIGS = ' Slack:ac_1, notion:ac_2,bad, '
+    expect([...composioApps()]).toEqual([['slack', 'ac_1'], ['notion', 'ac_2']])
+  })
+  it('finds a Claude token in terminal output', () => {
+    const out = stripAnsi('\x1b[32mYour token:\x1b[0m sk-ant-oat01-abcDEF_123-xyzxyzxyzxyzxyz\r\n')
+    expect(out.match(CLAUDE_TOKEN_RE)?.[0]).toBe('sk-ant-oat01-abcDEF_123-xyzxyzxyzxyzxyz')
+  })
+})
