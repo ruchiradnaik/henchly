@@ -159,6 +159,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
+        // Provides window.Notification to the app pages (see capabilities/notifications.json).
+        .plugin(tauri_plugin_notification::init())
         .manage(Sidecar(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![docker_status, open_docker_download, start_docker, start_henchly])
         .setup(|app| {

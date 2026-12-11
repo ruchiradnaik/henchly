@@ -83,6 +83,7 @@ html, body { overflow: hidden; overscroll-behavior: none; }
 .step { align-self: flex-start; display: flex; align-items: center; gap: 10px; max-width: min(620px, 92%); padding: 4px 10px 4px 12px; font-size: 14px; color: var(--mute); }
 .step > svg:first-child { flex: none; opacity: 0.75; }
 .step-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.step-label .link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .step .ok { color: var(--ok); flex: none; }
 .step .bad { color: var(--bad); flex: none; }
 .step.fail .step-label { text-decoration: line-through; text-decoration-color: var(--line); }

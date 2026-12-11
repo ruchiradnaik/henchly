@@ -6,6 +6,55 @@ Who needs it: the owner who already uses a few bots by hand and wants the repeat
 
 Phase 3 is done when the three demos in "Done when" run for three days in a row without help.
 
+## Status (2026-12-11)
+
+All Phase 3 code is built. What is left: the database tests, the desktop build, and the three "Done when" demos, which need a running stack, a model key, Google and Telegram.
+
+### Built
+
+| Part | Where |
+|---|---|
+| 1. Scheduled routines: `routines` table (migration `0005_phase3`), one pg-boss schedule per routine keyed by its id, its own "Routine: <name>" chat, "Run now", on/off, last result, a skip noted when the bot is busy | `apps/server/src/routines.ts`, `apps/worker/src/routines.ts`, `apps/web/src/Routines.tsx` |
+| 2. Email and meeting triggers: a `routine-poll` job every 5 minutes calls `gmail_search_threads` / `calendar_list_events` directly (no model). Seen ids are stored on the routine. Mail that already matched when the trigger was set up does not count. | `apps/worker/src/routines.ts` |
+| 3. Main bot and `ask_bot`: one main bot (Telegram's default). `ask_bot` is offered only to it, outside a hand-off. The hand-off starts a run on the helper and pauses the main run as a `delegation`. The helper's last reply resumes it. Stopping the helper answers the main bot. | `apps/worker/src/loop.ts`, `packages/core/src/db.ts` (`handoffDone`) |
+| 4. Notifications: `GET /api/events` streams every bot's state changes. The app shows a system notification when a bot starts needing you, or when a routine ends, while the app is in the background. The desktop app gets `tauri-plugin-notification`, allowed for the localhost app pages only. | `apps/web/src/App.tsx`, `apps/desktop/src-tauri/` |
+| 5. Grant fix: "Approve all for this chat" applies only when `run.chat_id = bot.current_chat_id`. | `apps/worker/src/loop.ts` |
+
+Also: the per-bot live stream now sends only the open chat's items, so routine and hand-off runs do not appear in the wrong chat.
+
+### Tests
+
+| Test | Needs | Result on 2026-12-11 |
+|---|---|---|
+| `apps/worker/src/routines.test.ts`: thread-id and event parsing, time-window argument names, due events and dedup, `ask_bot` offered only with helpers, gate turns it into a delegation | nothing | 6 passed |
+| `apps/worker/src/tools.test.ts` (existing gate tests, with `ask_bot` added to TOOLS) | nothing | 11 passed |
+| `apps/server/src/telegram.test.ts` | nothing | 3 passed |
+| `pnpm -r typecheck` (core, server, worker, web), `vite build` | nothing | passed |
+| `apps/server/src/routines.test.ts`: schedule create, update, switch off, email has no schedule, bad cron, time zone and fields refused | Postgres | **not run**: Docker (OrbStack) was hung, Postgres did not answer |
+| `apps/worker/src/loop.test.ts`, new cases: grant ignored outside the current chat; a routine run pauses at an approval and never runs the risky tool, even with a grant; a due run is skipped while busy; switched off vs Run now; email trigger dedup (existing mail ignored, new thread runs once, no repeat); hand-off pauses, the helper cannot hand off again, the helper's answer resumes the main run, audit has `handoff` and `handoff-done` | Postgres | **not run**, same reason |
+| Desktop build with the notification plugin | Rust toolchain (`cargo` is not installed here) | **not run** |
+
+Run them at home:
+
+```bash
+docker compose up -d postgres
+pnpm test
+pnpm --filter @henchly/desktop build
+```
+
+### Not yet verified
+
+- The shape of Google's `search_threads` and `list_events` results, and the names of `list_events`' time arguments. The parsers accept JSON (`threadId`, `threads[].id`, `start.dateTime`) and plain `thread id: x` text, and read the argument names from the tool's schema. If a trigger never fires, the routine's "Last" line shows "Check failed: ..." or nothing new; check `henchly.log`.
+- Whether the Tauri notification plugin's `window.Notification` reaches the localhost page (needs the remote capability in `capabilities/notifications.json`).
+- The three demos in "Done when".
+
+### Differences from the plan
+
+- "At most one active run per routine" is enforced per bot: a routine that is due while its bot is on any task is skipped and noted (same rule as chat messages, which already refuse while the bot is busy).
+- A hand-off that finds the helper busy returns an error to the main bot instead of waiting.
+- Routines are created, switched on or off, run and deleted in the editor; to change one, delete it and make a new one. The API supports `PATCH /api/routines/:id`.
+- Hand-offs run one at a time: two `ask_bot` calls in one turn run one after the other.
+
 ## What exists to build on
 
 - Runs, pause and resume, approvals, takeover, Stop: `apps/worker/src/loop.ts`.

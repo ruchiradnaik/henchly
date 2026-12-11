@@ -68,6 +68,7 @@ export const bots = pgTable('bots', {
   chatStartedAt: timestamp('chat_started_at', { withTimezone: true }).notNull().defaultNow(),
   chatGrants: jsonb('chat_grants').$type<string[]>().notNull().default([]), // connectors the person approved for this whole chat
   currentChatId: text('current_chat_id'), // the chat new messages go to; see chats
+  isMain: boolean('is_main').notNull().default(false), // the main bot: Telegram's default, and the only one with ask_bot
   createdAt: created(),
 })
 
@@ -95,7 +96,7 @@ export const items = pgTable('items', {
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   runId: text('run_id'),
   chatId: text('chat_id'),
-  kind: text('kind').$type<'user' | 'bot' | 'step' | 'approval' | 'takeover'>().notNull(),
+  kind: text('kind').$type<'user' | 'bot' | 'step' | 'approval' | 'takeover'>().notNull(), // a hand-off is a 'step' with tool 'ask'
   data: jsonb('data').$type<Record<string, unknown>>().notNull(),
   createdAt: created(),
 }, (t) => [index('items_bot_idx').on(t.botId, t.createdAt)])
@@ -111,9 +112,32 @@ export const runs = pgTable('runs', {
   pending: jsonb('pending').$type<unknown>(), // paused tool calls, see worker/loop.ts
   steps: integer('steps').notNull().default(0),
   error: text('error'),
+  routineId: text('routine_id'), // set when a routine started this run
+  parentRunId: text('parent_run_id'), // set when another bot handed this run over with ask_bot
   createdAt: created(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+export type Trigger = 'schedule' | 'email' | 'meeting'
+
+// Work a bot does on its own: on a schedule, on a new matching email, or before a meeting. See worker/routines.ts.
+export const routines = pgTable('routines', {
+  id: text('id').primaryKey(),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  instruction: text('instruction').notNull(),
+  trigger: text('trigger').$type<Trigger>().notNull().default('schedule'),
+  cron: text('cron').notNull().default(''), // schedule only, 5 fields
+  timeZone: text('time_zone').notNull().default('UTC'),
+  query: text('query').notNull().default(''), // email only: a Gmail search
+  minutesBefore: integer('minutes_before').notNull().default(15), // meeting only
+  enabled: boolean('enabled').notNull().default(true),
+  chatId: text('chat_id'), // the routine's own chat, made on first run
+  seen: jsonb('seen').$type<string[]>().notNull().default([]), // email thread or event ids already handled, newest last
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+  lastStatus: text('last_status').notNull().default(''),
+  createdAt: created(),
+}, (t) => [index('routines_bot_idx').on(t.botId)])
 
 export const memory = pgTable('memory', {
   id: serial('id').primaryKey(),

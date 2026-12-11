@@ -1,6 +1,6 @@
 import Markdown from 'react-markdown'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, Brain, Check, FileText, Globe, History, Loader, Mail, Menu, MessageSquarePlus, MonitorUp, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings, Square, Sun, X, LogOut } from 'lucide-react'
+import { ArrowUp, Brain, Check, FileText, Globe, History, Loader, Mail, Menu, Users, MessageSquarePlus, MonitorUp, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings, Square, Sun, X, LogOut } from 'lucide-react'
 import { currentTheme, toggleTheme } from './theme'
 import { decide, getBots, getChats, getThread, handBack, newChat, openChat, sendMessage, stopBot, type Chat, type Bot, type Item, type RunEvent } from './api'
 import { BotEditor } from './BotEditor'
@@ -12,7 +12,14 @@ type AvState = Bot['state'] | 'thinking'
 
 const CONNECTOR_LABEL: Record<string, string> = { gmail: 'Gmail', calendar: 'Calendar' }
 const STATE_LABEL: Record<Bot['state'], string> = { idle: 'Idle', working: 'Working', 'needs-you': 'Needs you' }
-const TOOL_ICON: Record<string, typeof Globe> = { browser: Globe, memory: Brain, gmail: Mail, files: FileText, skill: Brain }
+const TOOL_ICON: Record<string, typeof Globe> = { browser: Globe, memory: Brain, gmail: Mail, files: FileText, skill: Brain, ask: Users }
+
+// System notification while the app is in the background. In the desktop app, Tauri's notification plugin provides window.Notification.
+function notify(title: string, body: string) {
+  if (!document.hidden && document.hasFocus()) return
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+  try { new Notification(title, { body }) } catch { /* not supported here */ }
+}
 const SCREEN_URL = import.meta.env.VITE_NOVNC_URL ?? 'http://localhost:6080/vnc.html?autoconnect=1&resize=scale&reconnect=1'
 
 const SUGGESTIONS: Record<string, string[]> = {
@@ -60,7 +67,33 @@ export function App() {
   const pinned = bots?.slice(0, 3) ?? []
   const rest = bots?.slice(3) ?? []
 
-  const refreshBots = () => getBots().then(setBots)
+  const lastBots = useRef<Bot[] | null>(null)
+  const refreshBots = () => getBots().then((next) => {
+    // A bot that just started waiting on the person.
+    const prev = lastBots.current
+    if (prev) for (const b of next) if (b.state === 'needs-you' && prev.find((p) => p.id === b.id)?.state !== 'needs-you') notify(`${b.name} needs you`, 'Open Henchly to approve or take over.')
+    lastBots.current = next
+    setBots(next)
+  })
+
+  // Ask once, on the first click anywhere, so the browser shows the prompt in response to the person.
+  useEffect(() => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'default') return
+    const ask = () => { Notification.requestPermission().catch(() => {}) }
+    addEventListener('pointerdown', ask, { once: true })
+    return () => removeEventListener('pointerdown', ask)
+  }, [])
+
+  // State changes of every bot (not just the open one), so the sidebar and notifications stay current.
+  useEffect(() => {
+    const es = new EventSource('/api/events')
+    es.addEventListener('bot', (e) => {
+      const ev = JSON.parse((e as MessageEvent).data) as { botId: string; event: string; name?: string; status?: string }
+      if (ev.event === 'routine') notify(`Routine ${ev.name ?? ''}: ${ev.status ?? ''}`.trim(), 'Open Henchly to read it.')
+      refreshBots().catch(() => {})
+    })
+    return () => es.close()
+  }, [])
 
   useEffect(() => {
     refreshBots().catch(() => setError('Could not reach the Henchly server. Start it with pnpm dev.'))
@@ -247,7 +280,7 @@ export function App() {
             </li>
           )}
           {items.map((it) => (
-            <Row key={it.id} item={it} onDecide={(id, d, forChat) => resolve((on) => decide(id, d, on, forChat))} onOpenScreen={openScreen} />
+            <Row key={it.id} item={it} onDecide={(id, d, forChat) => resolve((on) => decide(id, d, on, forChat))} onOpenScreen={openScreen} onOpenBot={pick} />
           ))}
           {thinking && bot && (
             <li className="planning"><Avatar botId={bot.id} name={bot.name} state="working" size={30} /><span>Planning</span></li>
@@ -310,8 +343,8 @@ function ThemeButton() {
   )
 }
 
-function Row({ item, onDecide, onOpenScreen }: {
-  item: Item; onDecide: (id: string, d: 'approved' | 'denied', forChat?: boolean) => void; onOpenScreen: () => void
+function Row({ item, onDecide, onOpenScreen, onOpenBot }: {
+  item: Item; onDecide: (id: string, d: 'approved' | 'denied', forChat?: boolean) => void; onOpenScreen: () => void; onOpenBot: (id: string) => void
 }) {
   if (item.kind === 'user') return <li className="msg user"><p>{item.text}</p></li>
   if (item.kind === 'bot')
@@ -327,7 +360,10 @@ function Row({ item, onDecide, onOpenScreen }: {
     return (
       <li className={`step ${item.status}`}>
         <Icon size={15} aria-hidden="true" />
-        <span className="step-label"><span className="sr-only">{item.tool}: </span>{item.label}</span>
+        <span className="step-label"><span className="sr-only">{item.tool}: </span>
+          {/* A hand-off links to the helper bot's chat, where its steps and cards are. */}
+          {item.tool === 'ask' && item.botId ? <button type="button" className="link" onClick={() => onOpenBot(item.botId!)}>{item.label}</button> : item.label}
+        </span>
         {item.status === 'ok' && <Check size={15} className="ok" aria-label="Done" />}
         {item.status === 'fail' && <X size={15} className="bad" aria-label="Failed" />}
         {item.status === 'run' && <Loader size={15} className="spin" aria-label="In progress" />}

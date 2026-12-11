@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, X } from 'lucide-react'
 import { connectGoogleTicket, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, type Bot, type BotInput, type Provider } from './api'
 import { avatarSVG, kindOf, KINDS } from './avatar'
+import { Routines } from './Routines'
 
 const PROVIDERS: { id: Provider; label: string; model: string }[] = [
   { id: 'anthropic', label: 'Anthropic', model: 'claude-sonnet-5-5' },
@@ -18,8 +19,8 @@ type Draft = { name: string; description: string; instructions: string }
 export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose: () => void; onSaved: (b: Bot) => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [f, setF] = useState<BotInput>(() => bot
-    ? { name: bot.name, job: bot.job, provider: bot.provider, model: bot.model, baseUrl: bot.baseUrl, skills: bot.skills, connectors: bot.connectors }
-    : { name: '', job: '', provider: 'anthropic', model: PROVIDERS[0].model, baseUrl: null, skills: [], connectors: [] })
+    ? { name: bot.name, job: bot.job, provider: bot.provider, model: bot.model, baseUrl: bot.baseUrl, skills: bot.skills, connectors: bot.connectors, isMain: bot.isMain }
+    : { name: '', job: '', provider: 'anthropic', model: PROVIDERS[0].model, baseUrl: null, skills: [], connectors: [], isMain: false })
   const [apiKey, setApiKey] = useState('')
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([])
   const [google, setGoogle] = useState<{ available: boolean; connected: boolean } | null>(null)
@@ -190,6 +191,16 @@ export function BotEditor({ bot, onClose, onSaved }: { bot: Bot | null; onClose:
             )}
           </section>
         )}
+
+        <section className="ed-group">
+          <h3 id="ed-team">Team</h3>
+          <label className="ed-row ed-skill">
+            <span className="ed-skill-text"><b>Main bot</b><small>Telegram messages go here first. It can hand tasks to your other bots and give you one answer. Only one bot is the main bot.</small></span>
+            <span className={`switch${f.isMain ? ' on' : ''}`}><input type="checkbox" checked={f.isMain} onChange={() => set('isMain', !f.isMain)} /></span>
+          </label>
+        </section>
+
+        {bot && <Routines botId={bot.id} connectors={bot.connectors} />}
 
         {bot && (
           <section className="ed-group">

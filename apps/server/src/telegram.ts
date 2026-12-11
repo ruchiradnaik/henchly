@@ -63,8 +63,8 @@ const userFor = async (chatId: string) => {
   const email = CHATS.get(chatId)
   return email ? db.query.users.findFirst({ where: eq(users.email, email) }) : undefined
 }
-const botsOf = (userId: string) => db.select({ id: bots.id, name: bots.name }).from(bots).where(eq(bots.userId, userId)).orderBy(asc(bots.createdAt))
-const chosen = new Map<string, string>() // chatId -> botId. shortcut: in memory, resets to the first bot on restart; store it if people mind.
+const botsOf = (userId: string) => db.select({ id: bots.id, name: bots.name, isMain: bots.isMain }).from(bots).where(eq(bots.userId, userId)).orderBy(asc(bots.createdAt))
+const chosen = new Map<string, string>() // chatId -> botId. shortcut: in memory, resets to the main bot on restart; store it if people mind.
 
 async function onMessage(msg: { chat: { id: number }; text?: string }) {
   const chatId = String(msg.chat.id)
@@ -74,7 +74,7 @@ async function onMessage(msg: { chat: { id: number }; text?: string }) {
   const user = await userFor(chatId)
   if (!user) return send(chatId, `No Henchly account for ${CHATS.get(chatId)}. Sign up in the web app first.`)
   const list = await botsOf(user.id)
-  const bot = list.find((b) => b.id === chosen.get(chatId)) ?? list[0]
+  const bot = list.find((b) => b.id === chosen.get(chatId)) ?? list.find((b) => b.isMain) ?? list[0] // the main bot by default
   const [rawCmd = '', ...rest] = text.split(/\s+/)
   const cmd = rawCmd.replace(/@\w+$/, '') // "/use@henchlybot" in group chats
   if (cmd === '/start' || cmd === '/help') return send(chatId, 'Write a message to give your bot an errand. /bots lists your bots, /use <name> picks one, /newbot <name> | <what it does> makes a new one.')

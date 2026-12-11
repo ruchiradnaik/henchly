@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "app-notifications",
+  "description": "The app pages on localhost may show system notifications (a bot needs you, a routine finished). Nothing else.",
+  "windows": ["main"],
+  "remote": { "urls": ["http://localhost:47870/*"] },
+  "permissions": ["notification:default"]
+}

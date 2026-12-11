@@ -1,16 +1,16 @@
 export type Provider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter' | 'ollama'
 export type Bot = {
   id: string; name: string; provider: Provider; model: string; job: string; state: 'idle' | 'working' | 'needs-you'; preview?: string
-  baseUrl: string | null; skills: string[]; connectors: string[]; hasKey: boolean
+  baseUrl: string | null; skills: string[]; connectors: string[]; hasKey: boolean; isMain: boolean
 }
 // apiKey is write-only: sent when set or replaced, never returned.
-export type BotInput = { name: string; job: string; provider: Provider; model: string; baseUrl: string | null; skills: string[]; connectors: string[]; apiKey?: string }
+export type BotInput = { name: string; job: string; provider: Provider; model: string; baseUrl: string | null; skills: string[]; connectors: string[]; isMain: boolean; apiKey?: string }
 
 export type Takeover = { url: string; title: string; prompt: string; log: string[] }
 
 export type Item =
   | { kind: 'user' | 'bot'; id: string; text: string; time: string; skill?: string }
-  | { kind: 'step'; id: string; tool: string; label: string; status: 'ok' | 'fail' | 'run' }
+  | { kind: 'step'; id: string; tool: string; label: string; status: 'ok' | 'fail' | 'run'; botId?: string } // tool 'ask': a hand-off to botId
   | { kind: 'approval'; id: string; action: string; summary: string; details: string[]; status: 'pending' | 'approved' | 'denied'; connector?: string }
   | { kind: 'takeover'; id: string; reason: string; screen: Takeover; status: 'pending' | 'done' }
 
@@ -44,6 +44,18 @@ export const getConnections = () => send<{ google: { available: boolean; connect
 // Desktop app: a one-use link the app opens in the system browser (Google refuses embedded windows).
 export const connectGoogleTicket = () => send<{ url: string }>('POST', '/api/connect/google/ticket')
 export const disconnectGoogle = () => send('DELETE', '/api/connections/google')
+export type Trigger = 'schedule' | 'email' | 'meeting'
+export type Routine = {
+  id: string; botId: string; name: string; instruction: string; trigger: Trigger; cron: string; timeZone: string; query: string
+  minutesBefore: number; enabled: boolean; lastRunAt: string | null; lastStatus: string
+}
+export type RoutineInput = Pick<Routine, 'name' | 'instruction' | 'trigger' | 'cron' | 'timeZone' | 'query' | 'minutesBefore' | 'enabled'>
+export const getRoutines = (botId: string) => send<Routine[]>('GET', `/api/bots/${encodeURIComponent(botId)}/routines`)
+export const createRoutine = (botId: string, r: RoutineInput) => send<Routine>('POST', `/api/bots/${encodeURIComponent(botId)}/routines`, r)
+export const updateRoutine = (id: string, r: Partial<RoutineInput>) => send<Routine>('PATCH', `/api/routines/${encodeURIComponent(id)}`, r)
+export const deleteRoutine = (id: string) => send('DELETE', `/api/routines/${encodeURIComponent(id)}`)
+export const runRoutine = (id: string) => send('POST', `/api/routines/${encodeURIComponent(id)}/run`)
+
 export const forget = (id: string, factId: number) => send('DELETE', `/api/bots/${encodeURIComponent(id)}/memory/${factId}`)
 
 export type RunEvent = { event: 'thinking'; task: string } | { event: 'item'; item: Item } | { event: 'done'; error?: string }
