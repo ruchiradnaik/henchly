@@ -44,6 +44,6 @@ export async function claudeToken(userId: string): Promise<string | null> {
 }
 
 // A Claude sign-in token as `claude setup-token` prints it. Terminal colour codes are removed first.
-export const CLAUDE_TOKEN_RE = /sk-ant-oat01-[A-Za-z0-9_-]{20,}/
+export const CLAUDE_TOKEN_RE = /sk-ant-o?at01-[A-Za-z0-9_-]{20,}/ // newer claude prints sk-ant-at01-, older sk-ant-oat01-
 // CSI and OSC codes, charset switches (ESC ( B), and other control characters except newline.
 export const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()*+][0-9A-Za-z]|\x1b[=>78]|[\x00-\x09\x0b-\x1f\x7f]/g, '')

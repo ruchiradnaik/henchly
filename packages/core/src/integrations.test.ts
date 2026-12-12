@@ -16,5 +16,7 @@ describe('Composio and sign-in helpers', () => {
     // Ink switches charsets mid-line (seen in claude setup-token output); the token must still be found whole.
     const ink = stripAnsi('\x1b(B\x0fsk-ant-oat01-abc\x1b(B\x0fDEF_123-xyzxyzxyzxyzxyz\x1b[39m\r\n')
     expect(ink.match(CLAUDE_TOKEN_RE)?.[0]).toBe('sk-ant-oat01-abcDEF_123-xyzxyzxyzxyzxyz')
+    // claude 2.1.x prints sk-ant-at01- in "...(valid for 1 year):sk-ant-at01-..."
+    expect('year):sk-ant-at01-fakeFAKEfake_123-xyzw\nStore'.match(CLAUDE_TOKEN_RE)?.[0]).toBe('sk-ant-at01-fakeFAKEfake_123-xyzw')
   })
 })

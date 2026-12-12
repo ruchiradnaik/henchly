@@ -48,7 +48,7 @@ export function startSignIn(agent: Agent, onToken?: (token: string) => void): Jo
   p.on('close', (code) => {
     job.running = false; job.code = code
     // Ended without a token: keep the last lines in the log (no token in them) so a failed sign-in can be diagnosed.
-    if (agent === 'claude' && !saved) console.error(`claude sign-in ended (exit ${code}) without a token. Last lines:\n${job.lines.slice(-8).join('\n')}`)
+    if (agent === 'claude' && !saved) console.error(`claude sign-in ended (exit ${code}) without a token. Last lines:\n${job.lines.slice(-8).join('\n').replace(/sk-ant-[\w-]+/g, '[token]')}`)
   })
   return job
 }
@@ -113,7 +113,7 @@ export function agentRoutes(app: App, o: { desktop: boolean; appBase: string }) 
     const t = token?.trim() ?? ''
     if (!CLAUDE_TOKEN_RE.test(t)) return c.json({ error: t.includes('#')
       ? 'That is the code from the browser page. Press Sign in with Claude again, approve in the browser, then paste the code into the code box while sign-in is running.'
-      : 'That is not a Claude token (it starts with sk-ant-oat01-).' }, 400)
+      : 'That is not a Claude token (it starts with sk-ant-at01- or sk-ant-oat01-).' }, 400)
     await saveClaudeToken(c.get('userId'), t)
     return c.json({ ok: true })
   })
