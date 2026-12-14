@@ -1,6 +1,7 @@
 // Bot settings: "Sign in with Claude" / "Sign in with ChatGPT" for Claude Code and Codex bots (desktop app),
 // and Composio apps (Slack, Notion, GitHub…) for every bot.
 import { useEffect, useState } from 'react'
+import { Plus } from 'lucide-react'
 
 type Job = { running: boolean; code: number | null; lines: string[] }
 type AgentState = { installed: boolean; signedIn: boolean; job?: Job }
@@ -68,16 +69,35 @@ export function AgentSignIn({ engine }: { engine: 'claude-code' | 'codex' }) {
 type Composio = { available: boolean; error?: string; apps: { slug: string; connected: boolean }[] }
 const title = (slug: string) => slug.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
-export function ComposioApps({ connectors, toggle }: { connectors: string[]; toggle: (id: string) => void }) {
+type Found = { slug: string; name: string; logo: string }
+
+// onApps: the added app slugs, so the editor can hide the built-in Gmail and Calendar when Composio has them.
+export function ComposioApps({ connectors, toggle, onApps }: { connectors: string[]; toggle: (id: string) => void; onApps?: (slugs: string[]) => void }) {
   const [c, setC] = useState<Composio | null>(null)
   const [err, setErr] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [q, setQ] = useState('')
+  const [found, setFound] = useState<Found[] | null>(null)
+  const [busy, setBusy] = useState('')
+  const load = () => call<Composio>('GET', '/api/composio').then((r) => { setC(r); onApps?.(r.apps.map((a) => a.slug)) }).catch(() => {})
   useEffect(() => {
-    const load = () => call<Composio>('GET', '/api/composio').then(setC).catch(() => {})
     load()
     window.addEventListener('focus', load) // back from the browser after connecting
     return () => window.removeEventListener('focus', load)
   }, [])
+  // The most used apps on open; search as the person types, a moment after they stop.
+  useEffect(() => {
+    if (!adding) { setFound(null); return }
+    let live = true // a slower, older search must not replace a newer one
+    const t = setTimeout(() => call<{ apps: Found[] }>('GET', `/api/composio/search?q=${encodeURIComponent(q.trim())}`).then((r) => { if (live) setFound(r.apps) }).catch((e) => setErr((e as Error).message)), q.trim() ? 300 : 0)
+    return () => { live = false; clearTimeout(t) }
+  }, [q, adding])
+  const add = (slug: string) => {
+    setBusy(slug); setErr('')
+    call('POST', '/api/composio/apps', { slug }).then(() => { setAdding(false); setQ(''); load() }).catch((e) => setErr((e as Error).message)).finally(() => setBusy(''))
+  }
   if (!c?.available) return null
+  const have = new Set(c.apps.map((a) => a.slug))
   return (
     <section className="ed-group">
       <h3 id="ed-composio">Apps</h3>
@@ -95,6 +115,30 @@ export function ComposioApps({ connectors, toggle }: { connectors: string[]; tog
               <button type="button" className="btn ghost" onClick={() => call<{ url: string }>('POST', `/api/composio/connect/${encodeURIComponent(a.slug)}`).then((r) => location.assign(r.url)).catch((e) => setErr((e as Error).message))}>Connect</button>
             </div>
       })}
+      {adding ? (
+        <div className="ed-row" style={{ display: 'grid', gap: 8 }}>
+          <div className="ed-fact">
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search apps, e.g. Notion, Slack, GitHub" aria-label="Search apps" style={{ flex: 1 }} />
+            <button type="button" className="btn ghost" onClick={() => { setAdding(false); setQ('') }}>Cancel</button>
+          </div>
+          {found?.length === 0 && <small className="muted">No apps found that connect in one click. Others can be added in the Composio dashboard.</small>}
+          {found === null && !err && <small className="muted">Loading apps…</small>}
+          <div style={{ display: 'grid', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
+          {found?.map((a) => (
+            <div key={a.slug} className="ed-fact">
+              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{a.logo && <img src={a.logo} alt="" width={20} height={20} />}<b>{a.name}</b></span>
+              {have.has(a.slug)
+                ? <span className="muted small">Added</span>
+                : <button type="button" className="btn ghost" disabled={!!busy} onClick={() => add(a.slug)}>{busy === a.slug ? 'Adding…' : 'Add'}</button>}
+            </div>
+          ))}
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="ed-row ed-add" onClick={() => setAdding(true)}>
+          <span className="ed-add-icon"><Plus size={16} /></span>Add an app
+        </button>
+      )}
       {err && <p className="error" role="status">{err}</p>}
       <div className="ed-row"><small className="muted">Apps connect through Composio and work for all your bots. Switch one on to let this bot use it.</small></div>
     </section>

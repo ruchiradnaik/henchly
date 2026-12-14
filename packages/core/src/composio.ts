@@ -1,22 +1,60 @@
 // Composio: hundreds of apps (Slack, Notion, GitHub…) for bots, over Composio's REST API.
 // Settings (in .env or the desktop app's henchly.env):
 //   COMPOSIO_API_KEY=...                              the project key from the Composio dashboard
-//   COMPOSIO_AUTH_CONFIGS=slack:ac_123,notion:ac_456   one auth config per app the person may connect (Composio-managed auth is fine)
+//   COMPOSIO_AUTH_CONFIGS=slack:ac_123,notion:ac_456   optional: pin an app to one auth config
+// Apps are the project's auth configs in Composio plus the pinned ones; people add more from bot settings (composioAdd).
 // A bot's connector for an app is "composio:<toolkit>", e.g. composio:slack.
 export type Risk = 'read' | 'write' | 'risky' // same meaning as the worker's tool risk
 
 const BASE = (process.env.COMPOSIO_BASE_URL ?? 'https://backend.composio.dev/api/v3.1').replace(/\/$/, '')
 
-export const composioOn = () => !!process.env.COMPOSIO_API_KEY && composioApps().size > 0
+export const composioOn = () => !!process.env.COMPOSIO_API_KEY
 
 // toolkit slug -> auth config id, from COMPOSIO_AUTH_CONFIGS.
-export function composioApps(): Map<string, string> {
+export function composioEnvApps(): Map<string, string> {
   const m = new Map<string, string>()
   for (const part of (process.env.COMPOSIO_AUTH_CONFIGS ?? '').split(',')) {
     const [slug, id] = part.split(':').map((s) => s.trim())
     if (slug && id) m.set(slug.toLowerCase(), id)
   }
   return m
+}
+
+let cached: { at: number; apps: Map<string, string> } | null = null
+const TTL_MS = 30_000
+export const forgetComposioApps = () => { cached = null }
+
+// toolkit slug -> auth config id: pinned ones first, then the project's enabled auth configs (first one per app).
+// If Composio cannot be reached, only the pinned apps.
+export async function composioApps(): Promise<Map<string, string>> {
+  if (cached && Date.now() - cached.at < TTL_MS) return cached.apps
+  const apps = composioEnvApps()
+  try {
+    const r = await call<{ items: { id: string; status?: string; toolkit?: { slug?: string } }[] }>('GET', '/auth_configs?limit=200')
+    for (const a of r.items ?? []) {
+      const slug = a.toolkit?.slug?.toLowerCase()
+      if (slug && a.status !== 'DISABLED' && !apps.has(slug)) apps.set(slug, a.id)
+    }
+    cached = { at: Date.now(), apps }
+  } catch (e) { console.error(`composio apps: ${(e as Error).message}`) }
+  return apps
+}
+
+// Apps a person can add in one click: Composio handles their sign-in (managed OAuth). No query: the most used apps.
+export async function composioSearch(q: string): Promise<{ slug: string; name: string; logo: string }[]> {
+  const r = await call<{ items: { slug: string; name: string; meta?: { logo?: string }; composio_managed_auth_schemes?: string[] }[] }>(
+    'GET', q ? `/toolkits?search=${encodeURIComponent(q)}&limit=20` : '/toolkits?sort_by=usage&limit=50')
+  return (r.items ?? []).filter((t) => t.composio_managed_auth_schemes?.length).map((t) => ({ slug: t.slug.toLowerCase(), name: t.name, logo: t.meta?.logo ?? '' }))
+}
+
+// Adds an app to the project: one auth config using Composio's own OAuth app. Already added: nothing to do.
+export async function composioAdd(slug: string) {
+  slug = slug.toLowerCase()
+  if (!/^[a-z0-9_]{1,60}$/.test(slug)) throw new Error('Unknown app.')
+  if ((await composioApps()).has(slug)) return
+  if (!(await composioSearch(slug)).some((t) => t.slug === slug)) throw new Error(`${slug} needs its own credentials; add it in the Composio dashboard.`)
+  await call('POST', '/auth_configs', { toolkit: { slug }, auth_config: { type: 'use_composio_managed_auth', name: `henchly-${slug}` } })
+  forgetComposioApps()
 }
 
 async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
@@ -32,21 +70,22 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
 
 // A hosted sign-in link for one app. Composio sends the person back to callbackUrl when done.
 export async function composioLink(userId: string, toolkit: string, callbackUrl: string) {
-  const authConfig = composioApps().get(toolkit)
-  if (!authConfig) throw new Error(`${toolkit} is not set up in COMPOSIO_AUTH_CONFIGS.`)
+  const authConfig = (await composioApps()).get(toolkit)
+  if (!authConfig) throw new Error(`${toolkit} is not added in Composio.`)
   const r = await call<{ redirect_url: string }>('POST', '/connected_accounts/link', { auth_config_id: authConfig, user_id: userId, callback_url: callbackUrl })
   return r.redirect_url
 }
 
 // Which configured apps this person has an active account for.
 export async function composioConnected(userId: string): Promise<Set<string>> {
-  const byConfig = new Map([...composioApps()].map(([slug, id]) => [id, slug]))
+  const apps = await composioApps()
+  const byConfig = new Map([...apps].map(([slug, id]) => [id, slug]))
   const r = await call<{ items: { auth_config?: { id?: string }; toolkit?: { slug?: string }; status: string }[] }>(
     'GET', `/connected_accounts?user_ids=${encodeURIComponent(userId)}&statuses=ACTIVE&limit=200`)
   const out = new Set<string>()
   for (const a of r.items ?? []) {
     const slug = (a.auth_config?.id && byConfig.get(a.auth_config.id)) || a.toolkit?.slug?.toLowerCase()
-    if (slug && composioApps().has(slug)) out.add(slug)
+    if (slug && apps.has(slug)) out.add(slug)
   }
   return out
 }

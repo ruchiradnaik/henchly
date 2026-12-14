@@ -2,10 +2,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { openMcp, mcpCard } from './mcp.ts'
 import { gate } from './tools.ts'
-import { composioRisk } from '@henchly/core'
+import { composioRisk, composioApps, composioAdd, forgetComposioApps } from '@henchly/core'
 import { capResult, MAX_RESULT } from './loop.ts'
 
-afterEach(() => { vi.unstubAllGlobals(); delete process.env.COMPOSIO_API_KEY })
+afterEach(() => { vi.unstubAllGlobals(); delete process.env.COMPOSIO_API_KEY; delete process.env.COMPOSIO_AUTH_CONFIGS; forgetComposioApps() })
 
 describe('Composio connectors', () => {
   it('loads an app’s tools, gates writes, and runs calls for the person', async () => {
@@ -28,6 +28,31 @@ describe('Composio connectors', () => {
     expect(mcpCard('composio_slack_send_message', { text: 'hi' }).action).toBe('Slack: send message')
     expect(await mcp.call('composio_slack_send_message', { channel: 'C1', text: 'hi' }, true)).toBe('{"ok":true}')
     expect(calls.at(-1)).toMatchObject({ url: expect.stringContaining('/tools/execute/SLACK_SEND_MESSAGE'), body: { user_id: 'u1', arguments: { channel: 'C1', text: 'hi' } }, key: 'ck' })
+  })
+
+  it('lists the project’s apps and adds one with Composio’s own sign-in', async () => {
+    process.env.COMPOSIO_API_KEY = 'ck'
+    process.env.COMPOSIO_AUTH_CONFIGS = 'gmail:ac_pinned'
+    const posts: any[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (init.method === 'POST') { posts.push(JSON.parse(String(init.body))); return Response.json({ auth_config: { id: 'ac_new' } }) }
+      if (url.includes('/auth_configs')) return Response.json({ items: [
+        { id: 'ac_other', status: 'ENABLED', toolkit: { slug: 'gmail' } },
+        { id: 'ac_cal', status: 'ENABLED', toolkit: { slug: 'googlecalendar' } },
+        { id: 'ac_off', status: 'DISABLED', toolkit: { slug: 'linkedin' } },
+      ] })
+      if (url.includes('/toolkits?')) return Response.json({ items: [
+        { slug: 'notion', name: 'Notion', composio_managed_auth_schemes: ['OAUTH2'] },
+        { slug: 'notion_mcp', name: 'Notion MCP', composio_managed_auth_schemes: [] },
+      ] })
+      return Response.json({})
+    })
+    expect([...(await composioApps())]).toEqual([['gmail', 'ac_pinned'], ['googlecalendar', 'ac_cal']]) // pinned wins, disabled left out
+    await composioAdd('Notion')
+    expect(posts).toEqual([{ toolkit: { slug: 'notion' }, auth_config: { type: 'use_composio_managed_auth', name: 'henchly-notion' } }])
+    await composioAdd('gmail') // already added: no second auth config
+    await expect(composioAdd('notion_mcp')).rejects.toThrow(/own credentials/)
+    expect(posts).toHaveLength(1)
   })
 
   it('treats a tool as a read only when no write word is in its name', () => {

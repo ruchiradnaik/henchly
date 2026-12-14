@@ -186,7 +186,8 @@ async function botFields(b: BotInput, creating: boolean) {
     out.skills = b.skills
   }
   if (b.connectors !== undefined) {
-    const bad = b.connectors.filter((x) => !CONNECTORS.includes(x) && !(x.startsWith('composio:') && composioApps().has(x.slice(9))))
+    const apps = b.connectors.some((x) => x.startsWith('composio:')) ? await composioApps() : new Map()
+    const bad = b.connectors.filter((x) => !CONNECTORS.includes(x) && !(x.startsWith('composio:') && apps.has(x.slice(9))))
     if (bad.length) throw new Error(`Unknown connectors: ${bad.join(', ')}`)
     out.connectors = [...new Set(b.connectors)]
   }
@@ -240,8 +241,9 @@ agentRoutes(app, { desktop: DESKTOP, appBase: APP_BASE }) // Claude/Codex sign-i
 const G_SCOPES = ['gmail.readonly', 'gmail.compose', 'calendar.calendarlist.readonly', 'calendar.events', 'calendar.events.freebusy'].map((s) => `https://www.googleapis.com/auth/${s}`)
 
 app.get('/connections', async (c) => {
-  const row = await db.query.connections.findFirst({ where: and(eq(connections.userId, c.get('userId')), eq(connections.provider, 'google')) })
-  return c.json({ google: { available: !!(G.id && G.secret), connected: !!row }, desktop: DESKTOP })
+  const mine = await db.select({ provider: connections.provider, scopes: connections.scopes }).from(connections).where(eq(connections.userId, c.get('userId')))
+  const speech = mine.find((r) => r.provider === 'speech')
+  return c.json({ google: { available: !!(G.id && G.secret), connected: mine.some((r) => r.provider === 'google') }, speech: speech ? speech.scopes : null, desktop: DESKTOP })
 })
 
 // Sends the browser to Google's consent page. The state is single-use, kept here with the person's id, and also set as a cookie in this browser.
@@ -268,6 +270,22 @@ app.delete('/connections/google', async (c) => {
   // Only the Google connectors go; Composio apps and 1Password stay.
   await db.update(bots).set({ connectors: sql`coalesce((select jsonb_agg(x) from jsonb_array_elements_text(${bots.connectors}) x where x not in ('gmail', 'calendar')), '[]'::jsonb)` }).where(eq(bots.userId, c.get('userId')))
   if (row) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: decryptSecret(row.refreshEnc) }) }).catch(() => {})
+  return c.json({ ok: true })
+})
+
+// Speech key for voice notes, used for every bot of this person. Write-only, like bot keys.
+const SPEECH = ['openai', 'google', 'xai']
+app.put('/connections/speech', async (c) => {
+  const { provider, key } = await body<{ provider?: string; key?: string }>(c)
+  const k = String(key ?? '').trim()
+  if (!SPEECH.includes(String(provider))) return c.json({ error: `Speech provider must be one of ${SPEECH.join(', ')}` }, 400)
+  if (!k || k.length > 500) return c.json({ error: 'Paste the API key.' }, 400)
+  const row = { userId: c.get('userId'), provider: 'speech' as const, refreshEnc: encryptSecret(k), scopes: String(provider) }
+  await db.insert(connections).values(row).onConflictDoUpdate({ target: [connections.userId, connections.provider], set: { refreshEnc: row.refreshEnc, scopes: row.scopes } })
+  return c.json({ ok: true })
+})
+app.delete('/connections/speech', async (c) => {
+  await db.delete(connections).where(and(eq(connections.userId, c.get('userId')), eq(connections.provider, 'speech')))
   return c.json({ ok: true })
 })
 

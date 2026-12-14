@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Plus, X } from 'lucide-react'
-import { connectGoogleTicket, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, deleteBot, type Bot, type BotInput, type Provider } from './api'
+import { connectGoogleTicket, removeSpeechKey, saveSpeechKey, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, deleteBot, type Bot, type BotInput, type Provider } from './api'
 import { avatarSVG, kindOf, KINDS } from './avatar'
 import { Routines } from './Routines'
 import { AgentSignIn, ComposioApps } from './Integrations'
@@ -16,6 +16,7 @@ const PROVIDERS: { id: Provider; label: string; model: string }[] = [
   { id: 'codex', label: 'Codex (your account)', model: 'default' },
 ]
 const CLI = ['claude-code', 'codex']
+const SPEECH_LABEL: Record<string, string> = { openai: 'OpenAI', google: 'Google', xai: 'xAI' }
 
 type Draft = { name: string; description: string; instructions: string }
 
@@ -28,7 +29,10 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
   const [apiKey, setApiKey] = useState('')
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([])
   const [google, setGoogle] = useState<{ available: boolean; connected: boolean } | null>(null)
+  const [composioSlugs, setComposioSlugs] = useState<string[]>([])
   const [desktop, setDesktop] = useState(false)
+  const [speech, setSpeech] = useState<string | null>(null)
+  const [speechNew, setSpeechNew] = useState({ provider: 'openai', key: '' })
   const [facts, setFacts] = useState<{ id: number; fact: string }[]>([])
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -38,7 +42,7 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
   useEffect(() => {
     ref.current?.showModal()
     getSkills().then(setSkills).catch(() => {})
-    const loadConnections = () => getConnections().then((c) => { setGoogle(c.google); setDesktop(c.desktop) }).catch(() => {})
+    const loadConnections = () => getConnections().then((c) => { setGoogle(c.google); setSpeech(c.speech); setDesktop(c.desktop) }).catch(() => {})
     loadConnections()
     window.addEventListener('focus', loadConnections) // back from the browser after connecting Google
     if (bot) getMemory(bot.id).then(setFacts).catch(() => {})
@@ -103,6 +107,10 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
   const kind = kindOf(KINDS[nameKey] ? nameKey : bot?.id ?? (f.name.trim() || 'primary'))
   const isOllama = f.provider === 'ollama'
   const isCli = CLI.includes(f.provider)
+  // Built-in Gmail and Calendar, hidden when Composio has the same app; still shown while this bot uses one, so it can be switched off.
+  const builtIn = [{ id: 'gmail', app: 'gmail', label: 'Gmail', note: 'Read mail and write drafts. Sending waits for your OK.' },
+    { id: 'calendar', app: 'googlecalendar', label: 'Calendar', note: 'Read events and find free time. Changes wait for your OK.' }]
+    .filter((x) => !composioSlugs.includes(x.app) || f.connectors.includes(x.id))
 
   return (
     <dialog ref={ref} className="editor" onClose={onClose} aria-labelledby="editor-title">
@@ -181,13 +189,12 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
           )}
         </section>
 
-        {google?.available && (
+        {google?.available && (builtIn.length > 0 || google.connected) && (
           <section className="ed-group">
-            <h3 id="ed-connectors">Gmail and Calendar</h3>
+            <h3 id="ed-connectors">{builtIn.length ? 'Gmail and Calendar' : 'Google'}</h3>
             {google.connected ? (
               <>
-                {[{ id: 'gmail', label: 'Gmail', note: 'Read mail and write drafts. Sending waits for your OK.' },
-                  { id: 'calendar', label: 'Calendar', note: 'Read events and find free time. Changes wait for your OK.' }].map((x) => {
+                {builtIn.map((x) => {
                   const on = f.connectors.includes(x.id)
                   return (
                     <label key={x.id} className="ed-row ed-skill">
@@ -196,8 +203,8 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
                     </label>
                   )
                 })}
-                <div className="ed-row ed-fact"><span className="muted small">Google is connected for all your bots.</span>
-                  <button type="button" className="btn ghost" onClick={() => disconnectGoogle().then(() => { setGoogle({ ...google, connected: false }); set('connectors', f.connectors.filter((c) => c === 'vault')) })}>Disconnect</button>
+                <div className="ed-row ed-fact"><span className="muted small">{builtIn.length ? 'Google is connected for all your bots.' : 'Google is still connected, but Gmail and Calendar now come from Apps below.'}</span>
+                  <button type="button" className="btn ghost" onClick={() => disconnectGoogle().then(() => { setGoogle({ ...google, connected: false }); set('connectors', f.connectors.filter((c) => c !== 'gmail' && c !== 'calendar')) })}>Disconnect</button>
                 </div>
               </>
             ) : (
@@ -213,7 +220,28 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
           </section>
         )}
 
-        <ComposioApps connectors={f.connectors} toggle={toggleConnector} />
+        <section className="ed-group">
+          <h3 id="ed-speech">Voice notes</h3>
+          {speech ? (
+            <div className="ed-row ed-fact"><span className="muted small">Voice notes are turned into text with your {SPEECH_LABEL[speech] ?? speech} key, for all your bots.</span>
+              <button type="button" className="btn ghost" onClick={() => removeSpeechKey().then(() => setSpeech(null)).catch((e) => setMsg({ ok: false, text: (e as Error).message }))}>Remove key</button>
+            </div>
+          ) : (
+            <>
+            <div className="ed-row"><span className="muted small">Add a speech key so voice notes work with every bot, including Claude, Claude Code and Codex bots.</span></div>
+            <div className="ed-row ed-fact">
+              <select aria-label="Speech provider" value={speechNew.provider} onChange={(e) => setSpeechNew({ ...speechNew, provider: e.target.value })}>
+                {Object.entries(SPEECH_LABEL).map(([id, l]) => <option key={id} value={id}>{l}</option>)}
+              </select>
+              <input type="password" aria-label="Speech API key" placeholder="API key" style={{ flex: 1, minWidth: 0 }} autoComplete="off" value={speechNew.key} onChange={(e) => setSpeechNew({ ...speechNew, key: e.target.value })} />
+              <button type="button" className="btn ghost" disabled={!speechNew.key.trim()}
+                onClick={() => saveSpeechKey(speechNew.provider, speechNew.key.trim()).then(() => { setSpeech(speechNew.provider); setSpeechNew({ ...speechNew, key: '' }) }).catch((e) => setMsg({ ok: false, text: (e as Error).message }))}>Save key</button>
+            </div>
+            </>
+          )}
+        </section>
+
+        <ComposioApps connectors={f.connectors} toggle={toggleConnector} onApps={setComposioSlugs} />
 
         {!desktop && (
           <section className="ed-group">
