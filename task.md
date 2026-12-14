@@ -152,8 +152,8 @@ Henchly installs on the owner's own machine: one owner per install, one sandbox.
 
 - Phase 1: done (2026-12-11). Real errands run end to end with gpt-5: news brief, weather brief, meeting scheduled through an approval.
 - Phase 2: done (2026-12-11). Telegram channel, Gmail and Calendar over MCP, live chat updates, plus the macOS desktop app, Stop, chat history and chat-wide connector approvals. Connectors by manifest moves to Phase 3, built when a third connector is wanted.
-- Phase 3: next. See `phase3.md`.
-- Phase 4: Slack, Teams, email and voice; a vault for site logins (1Password).
+- Phase 3: built (2026-12-11), on branch `phase-3`; database tests and demos open. See `phase3.md`.
+- Phase 4: built (2026-12-11): Slack, Teams, email and voice-note channels; 1Password sign-in. Database tests and demos open. See `phase4.md`.
 - Phase 5: sharing and installing skills from a registry.
 - Phase 6: mobile app; signed Windows and macOS desktop releases.
 - Later, only if people ask: multiple users per install (roles, per-user skills, a sandbox per user, operator console, teams). Until then, two people means two installs.

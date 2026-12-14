@@ -5,8 +5,9 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const repo = new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+const repo = fileURLToPath(new URL('../..', import.meta.url))
 const here = join(repo, 'apps/desktop')
 const out = join(here, 'src-tauri/resources/app')
 const NODE = 'v24.11.1' // LTS bundled with the app. Bump deliberately; the checksum is verified on download.
@@ -25,12 +26,13 @@ if (!triple || !TARGETS[triple]) throw new Error(`Unsupported target ${triple}. 
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 
-// 1. API + worker as one ESM file. pg-native is an optional pg add-on we never use.
+// 1. API + worker as one ESM file.
 await build({
   entryPoints: [join(here, 'sidecar.ts')],
   outfile: join(out, 'henchly.mjs'),
   bundle: true, platform: 'node', format: 'esm', target: 'node24',
-  external: ['pg-native'],
+  // pg-native: optional pg add-on we never use. @1password/sdk: loads a .wasm beside itself; vault_login says it is unavailable.
+  external: ['pg-native', '@1password/sdk'],
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   logLevel: 'warning',
 })
@@ -63,7 +65,9 @@ if (!existsSync(dest)) {
   rmSync(tmp, { recursive: true, force: true })
   mkdirSync(tmp)
   writeFileSync(join(tmp, name), buf)
-  execFileSync('tar', ['-xf', name], { cwd: tmp }) // bsdtar reads zip too (macOS and Windows 10+)
+  // bsdtar reads zip too. On Windows use the system one: Git's GNU tar may come first on PATH and cannot open zip files.
+  const tar = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
+  execFileSync(tar, ['-xf', name], { cwd: tmp })
   cpSync(join(tmp, name.replace(/\.(tar\.gz|zip)$/, ''), bin), dest)
   chmodSync(dest, 0o755)
   rmSync(tmp, { recursive: true, force: true })

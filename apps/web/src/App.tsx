@@ -1,8 +1,8 @@
 import Markdown from 'react-markdown'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, Brain, Check, FileText, Globe, History, Loader, Mail, Menu, MessageSquarePlus, MonitorUp, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings, Square, Sun, X, LogOut } from 'lucide-react'
+import { ArrowUp, Brain, Check, FileText, Globe, History, Loader, Mail, Menu, Mic, Users, MessageSquarePlus, MonitorUp, Moon, PanelLeftClose, PanelLeftOpen, Plus, Settings, Square, Sun, X, LogOut } from 'lucide-react'
 import { currentTheme, toggleTheme } from './theme'
-import { decide, getBots, getChats, getThread, handBack, newChat, openChat, sendMessage, stopBot, type Chat, type Bot, type Item, type RunEvent } from './api'
+import { decide, getBots, getChats, getThread, handBack, newChat, openChat, sendMessage, sendVoice, stopBot, type Chat, type Bot, type Item, type RunEvent } from './api'
 import { BotEditor } from './BotEditor'
 import { signOut } from './Login'
 import { avatarSVG, kindOf, KINDS } from './avatar'
@@ -12,7 +12,14 @@ type AvState = Bot['state'] | 'thinking'
 
 const CONNECTOR_LABEL: Record<string, string> = { gmail: 'Gmail', calendar: 'Calendar' }
 const STATE_LABEL: Record<Bot['state'], string> = { idle: 'Idle', working: 'Working', 'needs-you': 'Needs you' }
-const TOOL_ICON: Record<string, typeof Globe> = { browser: Globe, memory: Brain, gmail: Mail, files: FileText, skill: Brain }
+const TOOL_ICON: Record<string, typeof Globe> = { browser: Globe, memory: Brain, gmail: Mail, files: FileText, skill: Brain, ask: Users }
+
+// System notification while the app is in the background. In the desktop app, Tauri's notification plugin provides window.Notification.
+function notify(title: string, body: string) {
+  if (!document.hidden && document.hasFocus()) return
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+  try { new Notification(title, { body }) } catch { /* not supported here */ }
+}
 const SCREEN_URL = import.meta.env.VITE_NOVNC_URL ?? 'http://localhost:6080/vnc.html?autoconnect=1&resize=scale&reconnect=1'
 
 const SUGGESTIONS: Record<string, string[]> = {
@@ -50,6 +57,8 @@ export function App() {
   const [editing, setEditing] = useState<Bot | 'new' | null>(null)
   const endRef = useRef<HTMLLIElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const recorder = useRef<MediaRecorder | null>(null)
+  const [recording, setRecording] = useState(false)
   const screenRef = useRef<HTMLElement>(null)
 
   const bot = bots?.find((b) => b.id === activeId)
@@ -60,20 +69,46 @@ export function App() {
   const pinned = bots?.slice(0, 3) ?? []
   const rest = bots?.slice(3) ?? []
 
-  const refreshBots = () => getBots().then(setBots)
+  const lastBots = useRef<Bot[] | null>(null)
+  const refreshBots = () => getBots().then((next) => {
+    // A bot that just started waiting on the person.
+    const prev = lastBots.current
+    if (prev) for (const b of next) if (b.state === 'needs-you' && prev.find((p) => p.id === b.id)?.state !== 'needs-you') notify(`${b.name} needs you`, 'Open Henchly to approve or take over.')
+    lastBots.current = next
+    setBots(next)
+  })
+
+  // Ask once, on the first click anywhere, so the browser shows the prompt in response to the person.
+  useEffect(() => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'default') return
+    const ask = () => { Notification.requestPermission().catch(() => {}) }
+    addEventListener('pointerdown', ask, { once: true })
+    return () => removeEventListener('pointerdown', ask)
+  }, [])
+
+  // State changes of every bot (not just the open one), so the sidebar and notifications stay current.
+  useEffect(() => {
+    const es = new EventSource('/api/events')
+    es.addEventListener('bot', (e) => {
+      const ev = JSON.parse((e as MessageEvent).data) as { botId: string; event: string; name?: string; status?: string }
+      if (ev.event === 'routine') notify(`Routine ${ev.name ?? ''}: ${ev.status ?? ''}`.trim(), 'Open Henchly to read it.')
+      refreshBots().catch(() => {})
+    })
+    return () => es.close()
+  }, [])
 
   useEffect(() => {
     refreshBots().catch(() => setError('Could not reach the Henchly server. Start it with pnpm dev.'))
   }, [])
 
-  // Open the first bot when the link names none (or one that no longer exists).
+  // Open the first bot when the link names none (or one that no longer exists); none left clears the chat.
   useEffect(() => {
-    if (bots?.length && !bots.some((b) => b.id === activeId)) setActiveId(bots[0].id)
+    if (bots && !bots.some((b) => b.id === activeId)) setActiveId(bots[0]?.id ?? '')
   }, [bots, activeId])
 
   useEffect(() => {
-    if (!activeId) return
     setItems([]); setThinking(null); setError(null); setScreenOpen(false)
+    if (!activeId) return
     getThread(activeId).then((t) => setItems(t.items)).catch((e: Error) => setError(e.message))
   }, [activeId])
 
@@ -114,6 +149,38 @@ export function App() {
       setBusy(false); setThinking(null)
       inputRef.current?.focus()
     }
+  }
+
+  // Mic button: press to record, press again (or wait two minutes) to send the voice note.
+  async function toggleVoice() {
+    if (recorder.current) return recorder.current.stop()
+    if (busy || !bot) return
+    let rec: MediaRecorder
+    try { rec = new MediaRecorder(await navigator.mediaDevices.getUserMedia({ audio: true })) }
+    catch { return setError('Henchly cannot use the microphone. Allow it in your browser or system settings.') }
+    const chunks: Blob[] = []
+    const limit = setTimeout(() => rec.stop(), 120_000)
+    rec.ondataavailable = (e) => chunks.push(e.data)
+    rec.onstop = () => {
+      clearTimeout(limit)
+      rec.stream.getTracks().forEach((t) => t.stop())
+      recorder.current = null; setRecording(false)
+      const r = new FileReader()
+      r.onload = () => void sendAudio(String(r.result))
+      r.readAsDataURL(new Blob(chunks, { type: rec.mimeType }))
+    }
+    rec.start(); recorder.current = rec; setRecording(true); setError(null)
+  }
+
+  async function sendAudio(audio: string) {
+    setBusy(true)
+    try {
+      await sendVoice(activeId, audio, onRun)
+      setItems((await getThread(activeId)).items)
+      await refreshBots()
+    } catch (err) {
+      setError(`${(err as Error).message}. Your voice note was not sent.`)
+    } finally { setBusy(false); setThinking(null) }
   }
 
   function onRun(ev: RunEvent) {
@@ -247,7 +314,7 @@ export function App() {
             </li>
           )}
           {items.map((it) => (
-            <Row key={it.id} item={it} onDecide={(id, d, forChat) => resolve((on) => decide(id, d, on, forChat))} onOpenScreen={openScreen} />
+            <Row key={it.id} item={it} onDecide={(id, d, forChat) => resolve((on) => decide(id, d, on, forChat))} onOpenScreen={openScreen} onOpenBot={pick} />
           ))}
           {thinking && bot && (
             <li className="planning"><Avatar botId={bot.id} name={bot.name} state="working" size={30} /><span>Planning</span></li>
@@ -261,6 +328,12 @@ export function App() {
             <label htmlFor="task" className="sr-only">Message {bot?.name}</label>
             <textarea id="task" ref={inputRef} rows={1} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey}
               placeholder={bot ? `Message ${bot.name}` : 'Message a bot'} disabled={!bot} />
+            {!draft.trim() && typeof MediaRecorder !== 'undefined' && (
+              <button type="button" className={`mic${recording ? ' on' : ''}`} onClick={toggleVoice} disabled={(busy && !recording) || !bot}
+                aria-label={recording ? 'Stop and send voice note' : 'Record a voice note'} aria-pressed={recording}>
+                {recording ? <Square size={14} /> : <Mic size={18} />}
+              </button>
+            )}
             <button className="send" disabled={!draft.trim() || busy || !bot} aria-label="Send">
               {busy ? <Loader size={18} className="spin" /> : <ArrowUp size={18} />}
             </button>
@@ -293,7 +366,8 @@ export function App() {
       )}
       {editing && (
         <BotEditor bot={editing === 'new' ? null : editing} onClose={() => setEditing(null)}
-          onSaved={(b) => { refreshBots().catch(() => {}); if (editing === 'new') pick(b.id); else setEditing(b) }} />
+          onSaved={(b) => { refreshBots().catch(() => {}); if (editing === 'new') pick(b.id); else setEditing(b) }}
+          onDeleted={() => { setEditing(null); refreshBots().catch(() => {}) }} />
       )}
       {(screenOpen || navOpen) && <div className="scrim" onClick={() => { setScreenOpen(false); setNavOpen(false) }} aria-hidden="true" />}
     </div>
@@ -310,8 +384,8 @@ function ThemeButton() {
   )
 }
 
-function Row({ item, onDecide, onOpenScreen }: {
-  item: Item; onDecide: (id: string, d: 'approved' | 'denied', forChat?: boolean) => void; onOpenScreen: () => void
+function Row({ item, onDecide, onOpenScreen, onOpenBot }: {
+  item: Item; onDecide: (id: string, d: 'approved' | 'denied', forChat?: boolean) => void; onOpenScreen: () => void; onOpenBot: (id: string) => void
 }) {
   if (item.kind === 'user') return <li className="msg user"><p>{item.text}</p></li>
   if (item.kind === 'bot')
@@ -327,7 +401,10 @@ function Row({ item, onDecide, onOpenScreen }: {
     return (
       <li className={`step ${item.status}`}>
         <Icon size={15} aria-hidden="true" />
-        <span className="step-label"><span className="sr-only">{item.tool}: </span>{item.label}</span>
+        <span className="step-label"><span className="sr-only">{item.tool}: </span>
+          {/* A hand-off links to the helper bot's chat, where its steps and cards are. */}
+          {item.tool === 'ask' && item.botId ? <button type="button" className="link" onClick={() => onOpenBot(item.botId!)}>{item.label}</button> : item.label}
+        </span>
         {item.status === 'ok' && <Check size={15} className="ok" aria-label="Done" />}
         {item.status === 'fail' && <X size={15} className="bad" aria-label="Failed" />}
         {item.status === 'run' && <Loader size={15} className="spin" aria-label="In progress" />}

@@ -27,6 +27,16 @@ export const TOOLS = {
   skill_load: { risk: 'read', description: 'Load the full instructions of one of your skills before following it.', input: z.object({ name: z.string() }) },
   memory_save: { risk: 'write', description: 'Remember a lasting fact about the person (preference, person, place). Never secrets.', input: z.object({ fact: z.string() }) },
   memory_forget: { risk: 'write', description: 'Forget a remembered fact by its id, when the person asks.', input: z.object({ id: z.number().int() }) },
+  ask_bot: {
+    risk: 'read',
+    description: 'Hand one task to another of the person’s bots and wait for its answer. Only the main bot has this.',
+    input: z.object({ bot: z.string().describe('The other bot’s name'), task: z.string().describe('The task, complete enough to do without asking back') }),
+  },
+  vault_login: {
+    risk: 'write',
+    description: 'Sign in on the open page with the login the person saved in 1Password for this site: fills username, password and one-time code fields. You never see them. Then click the sign-in button.',
+    input: z.object({}),
+  },
   request_takeover: { risk: 'read', description: 'Pause and hand the screen to the person: logins, 2FA codes, CAPTCHAs, payment.', input: z.object({ reason: z.string().describe('What the person should do, e.g. "Enter the code sent to your phone"') }) },
 } as const satisfies Record<string, { risk: Risk; description: string; input: z.ZodObject }>
 
@@ -37,6 +47,7 @@ export type Gate =
   | { kind: 'run'; name: string; input: Record<string, any> }
   | { kind: 'approve'; name: string; input: Record<string, any>; action: string; summary: string; details: string[] }
   | { kind: 'takeover'; reason: string }
+  | { kind: 'delegate'; bot: string; task: string }
   | { kind: 'reject'; error: string }
 
 // The approval gate. Pure: risk comes from TOOLS or the connector list in mcp.ts, input is re-parsed (unknown keys such as "approved" are dropped).
@@ -56,14 +67,20 @@ export function gate(call: Call, mcp?: Map<string, McpTool>): Gate {
   const input = parsed.data as Record<string, any>
   const name = call.toolName as ToolName
   if (name === 'request_takeover') return { kind: 'takeover', reason: input.reason }
+  if (name === 'ask_bot') return { kind: 'delegate', bot: input.bot, task: input.task }
   if (def.risk === 'risky')
     return { kind: 'approve', name, input, action: input.action || name, summary: input.summary || 'The bot wants to take a final action.', details: input.details ?? [] }
   return { kind: 'run', name, input }
 }
 
 // Tool definitions for the model. No execute: the loop runs calls itself so the gate sits in between.
-export const toolSet = (mcp?: Map<string, McpTool>): ToolSet => ({
-  ...Object.fromEntries(Object.entries(TOOLS).map(([n, d]) => [n, tool({ description: d.description, inputSchema: d.input as z.ZodType<Record<string, unknown>> })])),
+// helpers: the other bots, given only to the main bot outside a hand-off; without it ask_bot is left out.
+// vault: the bot may use the person's 1Password logins; without it vault_login is left out.
+export const toolSet = (mcp?: Map<string, McpTool>, helpers?: { name: string; job: string }[], vault = false): ToolSet => ({
+  ...Object.fromEntries(Object.entries(TOOLS).filter(([n]) => (n !== 'ask_bot' || helpers?.length) && (n !== 'vault_login' || vault)).map(([n, d]) => [n, tool({
+    description: n === 'ask_bot' ? `${d.description} Bots:\n${helpers!.map((h) => `- ${h.name}: ${h.job || 'general errands'}`).join('\n')}` : d.description,
+    inputSchema: d.input as z.ZodType<Record<string, unknown>>,
+  })])),
   ...Object.fromEntries([...(mcp ?? [])].map(([n, t]) => [n, tool({ description: t.description, inputSchema: jsonSchema(t.inputSchema as any) })])),
 })
 
@@ -80,6 +97,8 @@ export function label(name: string, input: Record<string, any>): string {
     case 'skill_load': return `Load skill ${input.name}`
     case 'memory_save': return `Remember: ${input.fact}`
     case 'memory_forget': return `Forget fact ${input.id}`
+    case 'ask_bot': return `Asked ${input.bot}: ${input.task}`
+    case 'vault_login': return 'Sign in with 1Password'
     default: return name.replaceAll('_', ' ').replace(/^gmail/, 'Gmail:').replace(/^calendar/, 'Calendar:')
   }
 }

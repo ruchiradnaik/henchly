@@ -10,13 +10,19 @@ import pg from 'pg'
 import { PgBoss } from 'pg-boss'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
-  db, pool, migrateDb, bots, items, runs, chats, memory, audit, connections, encryptSecret, decryptSecret, loadSkills, createSkill,
-  CHANNEL, JOB_RUN, JOB_KEY_TEST, publish, type BusEvent, type Provider,
+  db, pool, migrateDb, bots, items, runs, chats, memory, audit, connections, routines, encryptSecret, decryptSecret, loadSkills, createSkill,
+  composioApps, CHANNEL, JOB_RUN, JOB_KEY_TEST, JOB_ROUTINE, JOB_POLL, JOB_EMAIL, publish, newId, currentChat, handoffDone, type BusEvent, type Provider,
 } from '@henchly/core'
-import { startTelegram, forward } from './telegram.ts'
+import { setChannelDeps, forward } from './channels.ts'
+import { startTelegram } from './telegram.ts'
+import { startSlack } from './slack.ts'
+import { startTeams } from './teams.ts'
+import { routineFields, checkRoutine, syncSchedule, type RoutineInput } from './routines.ts'
+import { agentRoutes, agentPublicRoutes } from './agents.ts'
 
 const DB_URL = process.env.DATABASE_URL ?? 'postgres://botyard:botyard@localhost:5432/botyard'
-const PROVIDERS: Provider[] = ['anthropic', 'openai', 'google', 'xai', 'openrouter', 'ollama']
+const PROVIDERS: Provider[] = ['anthropic', 'openai', 'google', 'xai', 'openrouter', 'ollama', 'claude-code', 'codex']
+const CLI_PROVIDERS: Provider[] = ['claude-code', 'codex'] // need the person's own CLI on this machine
 const SKILLS_DIR = process.env.HENCHLY_SKILLS_DIR ?? fileURLToPath(new URL('../../../skills', import.meta.url))
 await migrateDb()
 const { auth, enabledProviders } = await import('./auth.ts') // after migrations, so its tables exist
@@ -24,14 +30,14 @@ const { auth, enabledProviders } = await import('./auth.ts') // after migrations
 const boss = new PgBoss(DB_URL)
 boss.on('error', (e) => console.error('queue error:', e.message))
 await boss.start()
-for (const q of [JOB_RUN, JOB_KEY_TEST]) await boss.createQueue(q)
+for (const q of [JOB_RUN, JOB_KEY_TEST, JOB_ROUTINE, JOB_POLL, JOB_EMAIL]) await boss.createQueue(q)
 
 // Worker events arrive over Postgres NOTIFY and fan out per bot.
 const bus = new EventEmitter().setMaxListeners(0)
 const listener = new pg.Client({ connectionString: DB_URL })
 await listener.connect()
 await listener.query(`LISTEN ${CHANNEL}`)
-listener.on('notification', (n) => { const e = JSON.parse(n.payload ?? '{}') as BusEvent; bus.emit(e.botId, e); forward(e) })
+listener.on('notification', (n) => { const e = JSON.parse(n.payload ?? '{}') as BusEvent; bus.emit(e.botId, e); bus.emit('*', e); forward(e) })
 
 const app = new Hono<{ Variables: { userId: string } }>().basePath('/api')
 
@@ -131,6 +137,11 @@ app.get('/connect/google/callback', async (c) => {
   return back('connected')
 })
 
+// Teams signs its own calls (Bot Framework token), so its endpoint sits before the session check.
+startTeams(app)
+
+agentPublicRoutes(app, { desktop: DESKTOP, appBase: (process.env.BETTER_AUTH_URL ?? 'http://localhost:5173').replace(/\/$/, ''), page })
+
 // Everything else needs a signed-in user, and only sees that user's bots.
 app.use('*', async (c, next) => {
   const s = await auth.api.getSession({ headers: c.req.raw.headers })
@@ -138,30 +149,34 @@ app.use('*', async (c, next) => {
   c.set('userId', s.user.id)
   await next()
 })
-const newId = (p: string) => `${p}_${randomUUID().slice(0, 8)}`
 const hhmm = () => new Date().toTimeString().slice(0, 5)
 const ACTIVE = ['queued', 'running', 'waiting'] as const
 
 // Public shape of a bot. Never includes keyEnc.
 async function publicBots(userId: string, botId?: string) {
   const rows = await db.select().from(bots).where(and(eq(bots.userId, userId), botId ? eq(bots.id, botId) : undefined)).orderBy(asc(bots.createdAt))
-  const active = await db.select({ botId: runs.botId, status: runs.status }).from(runs).where(inArray(runs.status, [...ACTIVE]))
+  const active = await db.select({ botId: runs.botId, status: runs.status, pending: runs.pending }).from(runs).where(inArray(runs.status, [...ACTIVE]))
   return rows.map(({ keyEnc, userId, createdAt, ...b }) => {
-    const st = active.filter((r) => r.botId === b.id).map((r) => r.status)
-    return { ...b, hasKey: !!keyEnc, state: st.includes('waiting') ? 'needs-you' : st.length ? 'working' : 'idle' }
+    const mine = active.filter((r) => r.botId === b.id)
+    // Waiting on another bot (ask_bot) is work in progress, not something the person must answer.
+    const needsYou = mine.some((r) => r.status === 'waiting' && (r.pending as { kind?: string } | null)?.kind !== 'delegation')
+    return { ...b, hasKey: !!keyEnc, state: needsYou ? 'needs-you' : mine.length ? 'working' : 'idle' }
   })
 }
 const getBot = (c: Ctx, id: string) => db.query.bots.findFirst({ where: and(eq(bots.id, id), eq(bots.userId, c.get('userId'))) })
 
 type Ctx = Context<{ Variables: { userId: string } }>
-type BotInput = { name?: string; job?: string; provider?: string; model?: string; baseUrl?: string | null; apiKey?: string; skills?: string[]; connectors?: string[] }
-const CONNECTORS = ['gmail', 'calendar']
+type BotInput = { name?: string; job?: string; provider?: string; model?: string; baseUrl?: string | null; apiKey?: string; skills?: string[]; connectors?: string[]; isMain?: boolean }
+const CONNECTORS = ['gmail', 'calendar', 'vault']
 async function botFields(b: BotInput, creating: boolean) {
   const out: Partial<typeof bots.$inferInsert> = {}
   if (creating || b.name !== undefined) { if (!b.name?.trim()) throw new Error('Name is required'); out.name = b.name.trim() }
   if (b.job !== undefined) out.job = b.job.trim()
-  if (creating || b.provider !== undefined) { if (!PROVIDERS.includes(b.provider as Provider)) throw new Error(`Provider must be one of ${PROVIDERS.join(', ')}`); out.provider = b.provider as Provider }
-  if (creating || b.model !== undefined) { if (!b.model?.trim()) throw new Error('Model is required'); out.model = b.model.trim() }
+  if (creating || b.provider !== undefined) { if (!PROVIDERS.includes(b.provider as Provider)) throw new Error(`Provider must be one of ${PROVIDERS.join(', ')}`); out.provider = b.provider as Provider
+    if (CLI_PROVIDERS.includes(out.provider) && !DESKTOP) throw new Error('Claude Code and Codex bots run only in the desktop app.') }
+  if (creating || b.model !== undefined) { if (!b.model?.trim()) throw new Error('Model is required')
+    if (/\s/.test(b.model.trim())) throw new Error('Model must be a model id like claude-sonnet-5-5 or opus, not a display name like "Opus 5.5".') // ids never have spaces
+    out.model = b.model.trim() }
   if (b.baseUrl !== undefined) out.baseUrl = b.baseUrl?.trim() || null
   if (b.apiKey?.trim()) out.keyEnc = encryptSecret(b.apiKey.trim())
   if (b.skills !== undefined) {
@@ -171,10 +186,11 @@ async function botFields(b: BotInput, creating: boolean) {
     out.skills = b.skills
   }
   if (b.connectors !== undefined) {
-    const bad = b.connectors.filter((x) => !CONNECTORS.includes(x))
+    const bad = b.connectors.filter((x) => !CONNECTORS.includes(x) && !(x.startsWith('composio:') && composioApps().has(x.slice(9))))
     if (bad.length) throw new Error(`Unknown connectors: ${bad.join(', ')}`)
     out.connectors = [...new Set(b.connectors)]
   }
+  if (b.isMain !== undefined) out.isMain = b.isMain === true
   return out
 }
 const body = <T>(c: Context) => c.req.json<T>().catch(() => ({}) as T)
@@ -185,6 +201,7 @@ app.post('/bots', async (c) => {
   try {
     const f = await botFields(await body<BotInput>(c), true)
     const id = newId('bot')
+    if (f.isMain) await db.update(bots).set({ isMain: false }).where(eq(bots.userId, c.get('userId'))) // one main bot
     await db.insert(bots).values({ ...(f as typeof bots.$inferInsert), id, userId: c.get('userId') })
     return c.json((await publicBots(c.get('userId'), id))[0], 201)
   } catch (e) { return c.json({ error: (e as Error).message }, 400) }
@@ -195,6 +212,7 @@ app.patch('/bots/:id', async (c) => {
   if (!(await getBot(c, id))) return c.json({ error: 'Unknown bot' }, 404)
   try {
     const f = await botFields(await body<BotInput>(c), false)
+    if (f.isMain) await db.update(bots).set({ isMain: false }).where(eq(bots.userId, c.get('userId'))) // one main bot
     if (Object.keys(f).length) await db.update(bots).set(f).where(eq(bots.id, id))
     return c.json((await publicBots(c.get('userId'), id))[0])
   } catch (e) { return c.json({ error: (e as Error).message }, 400) }
@@ -218,6 +236,7 @@ app.post('/skills', async (c) => {
 const G = { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET }
 const APP_BASE = (process.env.BETTER_AUTH_URL ?? 'http://localhost:5173').replace(/\/$/, '')
 const G_REDIRECT = `${APP_BASE}/api/connect/google/callback`
+agentRoutes(app, { desktop: DESKTOP, appBase: APP_BASE }) // Claude/Codex sign-in, Composio apps
 const G_SCOPES = ['gmail.readonly', 'gmail.compose', 'calendar.calendarlist.readonly', 'calendar.events', 'calendar.events.freebusy'].map((s) => `https://www.googleapis.com/auth/${s}`)
 
 app.get('/connections', async (c) => {
@@ -246,7 +265,8 @@ app.post('/connect/google/ticket', (c) => {
 // Disconnect: forget the token and ask Google to revoke it (best effort).
 app.delete('/connections/google', async (c) => {
   const [row] = await db.delete(connections).where(and(eq(connections.userId, c.get('userId')), eq(connections.provider, 'google'))).returning()
-  await db.update(bots).set({ connectors: [] }).where(eq(bots.userId, c.get('userId')))
+  // Only the Google connectors go; Composio apps and 1Password stay.
+  await db.update(bots).set({ connectors: sql`coalesce((select jsonb_agg(x) from jsonb_array_elements_text(${bots.connectors}) x where x not in ('gmail', 'calendar')), '[]'::jsonb)` }).where(eq(bots.userId, c.get('userId')))
   if (row) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: decryptSecret(row.refreshEnc) }) }).catch(() => {})
   return c.json({ ok: true })
 })
@@ -265,15 +285,6 @@ app.post('/bots/:id/test-key', async (c) => {
   return c.json(result)
 })
 
-// The bot's current chat, made on first use.
-async function currentChat(botId: string) {
-  const bot = await db.query.bots.findFirst({ where: eq(bots.id, botId), columns: { currentChatId: true } })
-  if (bot?.currentChatId) return bot.currentChatId
-  const id = newId('c')
-  await db.insert(chats).values({ id, botId })
-  await db.update(bots).set({ currentChatId: id }).where(eq(bots.id, botId))
-  return id
-}
 const busyRun = (botId: string) => db.query.runs.findFirst({ where: and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE])) })
 
 app.get('/bots/:id/thread', async (c) => {
@@ -369,16 +380,101 @@ app.get('/bots/:id/events', async (c) => {
         const e = queue.shift()
         if (!e) { await s.writeSSE({ event: 'ping', data: '{}' }); continue }
         if (e.event === 'item') {
+          // Only the open chat's items: routine runs and hand-offs write to other chats of this bot.
           const row = await db.query.items.findFirst({ where: eq(items.id, e.itemId) })
-          if (row) await s.writeSSE({ event: 'item', data: JSON.stringify(row.data) })
+          if (row && row.chatId === (await currentChat(botId))) await s.writeSSE({ event: 'item', data: JSON.stringify(row.data) })
         } else if (e.event === 'done' || e.event === 'paused' || e.event === 'error') await s.writeSSE({ event: 'state', data: '{}' })
       }
     } finally { bus.off(botId, on) }
   })
 })
 
+// State changes of all the person's bots, for desktop notifications: { botId, event } when a run pauses, ends or fails,
+// plus routine results. No item contents.
+app.get('/events', async (c) => {
+  const userId = c.get('userId')
+  let mine = new Set((await db.select({ id: bots.id }).from(bots).where(eq(bots.userId, userId))).map((b) => b.id))
+  return streamSSE(c, async (s) => {
+    const queue: BusEvent[] = []
+    let wake = () => {}
+    const on = (e: BusEvent) => { if (e.event !== 'item' && e.event !== 'key-test') { queue.push(e); wake() } }
+    bus.on('*', on)
+    s.onAbort(() => { bus.off('*', on); wake() })
+    try {
+      for (;;) {
+        if (!queue.length) await new Promise<void>((r) => { wake = r; setTimeout(r, 15_000) })
+        if (s.aborted) return
+        const e = queue.shift()
+        if (!e) { await s.writeSSE({ event: 'ping', data: '{}' }); continue }
+        if (!mine.has(e.botId)) mine = new Set((await db.select({ id: bots.id }).from(bots).where(eq(bots.userId, userId))).map((b) => b.id)) // a bot made since
+        if (!mine.has(e.botId)) continue
+        await s.writeSSE({ event: 'bot', data: JSON.stringify(e.event === 'routine' ? { botId: e.botId, event: 'routine', name: e.name, status: e.status } : { botId: e.botId, event: e.event }) })
+      }
+    } finally { bus.off('*', on) }
+  })
+})
+
+// Routines. A scheduled one is a pg-boss schedule keyed by the routine id; email and meeting ones are found by the
+// worker's 5-minute poll. Saving or switching off updates or removes the schedule.
+const publicRoutine = ({ seen, ...r }: typeof routines.$inferSelect) => r
+const getRoutine = (c: Ctx, id: string) => db.select({ r: routines }).from(routines).innerJoin(bots, eq(bots.id, routines.botId))
+  .where(and(eq(routines.id, id), eq(bots.userId, c.get('userId')))).then((x) => x[0]?.r)
+
+app.get('/bots/:id/routines', async (c) => {
+  const botId = c.req.param('id')
+  if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
+  return c.json((await db.select().from(routines).where(eq(routines.botId, botId)).orderBy(asc(routines.createdAt))).map(publicRoutine))
+})
+
+app.post('/bots/:id/routines', async (c) => {
+  const botId = c.req.param('id')
+  if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
+  try {
+    const f = routineFields(await body<RoutineInput>(c), true)
+    const row = { cron: '', timeZone: 'UTC', query: '', minutesBefore: 15, enabled: true, chatId: null, seen: [], lastRunAt: null, lastStatus: '', createdAt: new Date(), ...f, id: newId('rt'), botId } as typeof routines.$inferSelect
+    checkRoutine(boss, row)
+    const [saved] = await db.insert(routines).values(row).returning()
+    await syncSchedule(boss, saved!)
+    await db.insert(audit).values({ botId, action: 'routine-created', detail: { routineId: saved!.id, trigger: saved!.trigger } })
+    return c.json(publicRoutine(saved!), 201)
+  } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+})
+
+app.patch('/routines/:id', async (c) => {
+  const old = await getRoutine(c, c.req.param('id'))
+  if (!old) return c.json({ error: 'Unknown routine' }, 404)
+  try {
+    const f = routineFields(await body<RoutineInput>(c), false)
+    const next = { ...old, ...f }
+    if (next.query !== old.query || next.trigger !== old.trigger) f.seen = [] // a new search starts fresh: what matches now is not new
+    checkRoutine(boss, next)
+    const [saved] = await db.update(routines).set(f).where(eq(routines.id, old.id)).returning()
+    await syncSchedule(boss, saved!)
+    await db.insert(audit).values({ botId: old.botId, action: 'routine-updated', detail: { routineId: old.id, ...f, seen: undefined } })
+    return c.json(publicRoutine(saved!))
+  } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+})
+
+app.delete('/routines/:id', async (c) => {
+  const old = await getRoutine(c, c.req.param('id'))
+  if (!old) return c.json({ error: 'Unknown routine' }, 404)
+  await boss.unschedule(JOB_ROUTINE, old.id)
+  await db.delete(routines).where(eq(routines.id, old.id))
+  await db.insert(audit).values({ botId: old.botId, action: 'routine-deleted', detail: { routineId: old.id } })
+  return c.json({ ok: true })
+})
+
+app.post('/routines/:id/run', async (c) => {
+  const r = await getRoutine(c, c.req.param('id'))
+  if (!r) return c.json({ error: 'Unknown routine' }, 404)
+  if (await busyRun(r.botId)) return c.json({ error: 'The bot is on a task. Try again when it is done.' }, 409)
+  await boss.send(JOB_ROUTINE, { routineId: r.id, manual: true })
+  return c.json({ ok: true })
+})
+
 // Records the person's message and a queued run. The caller sends the job, so a web stream can subscribe first.
-async function newRun(userId: string, botId: string, text: string) {
+// audio: a voice note (data URL) that the worker turns into text before the model sees the message.
+async function newRun(userId: string, botId: string, text: string, audio?: string) {
   if (!(await db.query.bots.findFirst({ where: and(eq(bots.id, botId), eq(bots.userId, userId)) }))) return { error: 'Unknown bot', code: 404 as const }
   const busy = await db.query.runs.findFirst({ where: and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE])) })
   if (busy) return { error: busy.status === 'waiting' ? 'The bot is waiting for you. Answer its card first' : 'The bot is still working', code: 409 as const }
@@ -387,8 +483,8 @@ async function newRun(userId: string, botId: string, text: string) {
   const history = await recentChat(botId)
   const chatId = await currentChat(botId)
   const itemId = newId('u')
-  await db.insert(items).values({ id: itemId, botId, runId, chatId, kind: 'user', data: { kind: 'user', id: itemId, text, time: hhmm() } })
-  await db.insert(runs).values({ id: runId, botId, chatId, messages: [...history, { role: 'user', content: text }] })
+  await db.insert(items).values({ id: itemId, botId, runId, chatId, kind: 'user', data: { kind: 'user', id: itemId, text, time: hhmm(), ...(audio && { voice: true }) } })
+  await db.insert(runs).values({ id: runId, botId, chatId, audio: audio ?? null, messages: [...history, { role: 'user', content: text }] })
   await db.update(chats).set({ updatedAt: new Date(), title: sql`case when ${chats.title} = '' then ${text.slice(0, 80)} else ${chats.title} end` }).where(eq(chats.id, chatId))
   return { runId, itemId }
 }
@@ -402,8 +498,19 @@ app.post('/bots/:id/messages', async (c) => {
   return streamRun(c, botId, text, () => boss.send(JOB_RUN, { runId: r.runId }))
 })
 
+// A voice note from the app's mic button. Same as a message once the worker has transcribed it.
+const VOICE = /^data:audio\/[\w.+-]+(;codecs=[\w.,-]+)?;base64,[A-Za-z0-9+/=]+$/
+app.post('/bots/:id/voice', async (c) => {
+  const botId = c.req.param('id')
+  const audio = (await body<{ audio?: string }>(c)).audio
+  if (typeof audio !== 'string' || audio.length > 2_800_000 || !VOICE.test(audio)) return c.json({ error: 'Send a voice note under two minutes' }, 400)
+  const r = await newRun(c.get('userId'), botId, '🎤 Voice note', audio)
+  if ('error' in r) return c.json({ error: r.error }, r.code)
+  return streamRun(c, botId, 'Voice note', () => boss.send(JOB_RUN, { runId: r.runId }))
+})
+
 // Decides a pending card once (atomic on status) and records it. The caller resumes the run.
-async function decide(userId: string, kind: 'approval' | 'takeover', id: string, status: string, channel: 'web' | 'telegram', forChat = false) {
+async function decide(userId: string, kind: 'approval' | 'takeover', id: string, status: string, channel: string, forChat = false) {
   const [row] = await db.update(items)
     .set({ data: sql`jsonb_set(${items.data}, '{status}', to_jsonb(${status}::text))` })
     .where(and(eq(items.id, id), eq(items.kind, kind), sql`${items.data}->>'status' = 'pending'`,
@@ -445,11 +552,22 @@ app.post('/takeovers/:id/hand-back', (c) => decideCard(c, 'takeover', 'done'))
 
 // Stops the bot's active run. Open cards close (approvals count as denied), so nothing waits on the person any more.
 // The worker sees the run as done before its next step and stops there.
+// Deletes the bot with its chats, runs, memory, routines and usage (the database cascades). The audit log keeps its entries.
+app.delete('/bots/:id', async (c) => {
+  const bot = await getBot(c, c.req.param('id'))
+  if (!bot) return c.json({ error: 'Unknown bot' }, 404)
+  if (await busyRun(bot.id)) return c.json({ error: `${bot.name} is on a task. Stop it first, then delete.` }, 409)
+  for (const r of await db.select({ id: routines.id }).from(routines).where(eq(routines.botId, bot.id))) await boss.unschedule(JOB_ROUTINE, r.id)
+  await db.delete(bots).where(eq(bots.id, bot.id))
+  await db.insert(audit).values({ botId: bot.id, action: 'bot-deleted', detail: { name: bot.name } })
+  return c.json({ ok: true })
+})
+
 app.post('/bots/:id/stop', async (c) => {
   const botId = c.req.param('id')
   if (!(await getBot(c, botId))) return c.json({ error: 'Unknown bot' }, 404)
   const stopped = await db.update(runs).set({ status: 'done', pending: null, error: 'Stopped by the person', updatedAt: new Date() })
-    .where(and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE]))).returning({ id: runs.id, chatId: runs.chatId })
+    .where(and(eq(runs.botId, botId), inArray(runs.status, [...ACTIVE]))).returning({ id: runs.id, chatId: runs.chatId, routineId: runs.routineId })
   if (!stopped.length) return c.json({ stopped: 0 })
   const ids = stopped.map((r) => r.id)
   await db.update(items).set({ data: sql`jsonb_set(${items.data}, '{status}', to_jsonb((case when ${items.kind} = 'approval' then 'denied' else 'done' end)::text))` })
@@ -458,24 +576,29 @@ app.post('/bots/:id/stop', async (c) => {
   await db.insert(items).values({ id: itemId, botId, runId: ids[0], chatId: stopped[0]!.chatId, kind: 'bot', data: { kind: 'bot', id: itemId, text: 'Stopped. Tell me if you want me to try again.', time: hhmm() } })
   await db.insert(audit).values(ids.map((runId) => ({ botId, runId, action: 'run-stopped', detail: {} })))
   await publish({ botId, event: 'done' }) // ends any open chat stream for this bot
+  for (const r of stopped) if (r.routineId) await db.update(routines).set({ lastStatus: 'Stopped' }).where(eq(routines.id, r.routineId))
+  // A stopped hand-off answers the main bot, which carries on without it.
+  for (const runId of ids) { const parent = await handoffDone(runId); if (parent) await boss.send(JOB_RUN, { runId: parent }) }
   return c.json({ stopped: ids.length })
 })
 
-startTelegram({
-  startRun: async (userId, botId, text) => {
-    const r = await newRun(userId, botId, text)
+setChannelDeps({
+  startRun: async (userId, botId, text, audio) => {
+    const r = await newRun(userId, botId, text, audio)
     if (r.error !== undefined) return { error: r.error }
     bus.emit(botId, { botId, event: 'item', itemId: r.itemId! } satisfies BusEvent) // show the phone message in an open web chat
     await boss.send(JOB_RUN, { runId: r.runId })
     return { ok: true }
   },
-  decide: async (userId, kind, id, status) => {
-    const r = await decide(userId, kind, id, status, 'telegram')
+  decide: async (userId, kind, id, status, channel) => {
+    const r = await decide(userId, kind, id, status, channel)
     if (r.error !== undefined) return { error: r.error }
     await resume(r.row)
     return { ok: true }
   },
 })
+startTelegram()
+startSlack()
 
 const port = Number(process.env.API_PORT ?? 8787)
 // Desktop app: the API also serves the built web app, so pages and /api share one origin (cookies, OAuth callbacks).

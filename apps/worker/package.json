@@ -15,10 +15,12 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@1password/sdk": "0.6.0",
     "@ai-sdk/anthropic": "^4.0.119",
     "@ai-sdk/google": "^4.0.137",
     "@ai-sdk/mcp": "^2.0.113",
     "@ai-sdk/openai": "^4.0.133",
+    "@ai-sdk/provider": "^4.0.40",
     "@ai-sdk/xai": "^5.0.60",
     "@henchly/core": "workspace:*",
     "@openrouter/ai-sdk-provider": "^3.1.0",

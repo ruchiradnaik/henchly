@@ -7,6 +7,8 @@ x-app: &app
   environment: &env
     DATABASE_URL: postgres://botyard:botyard@postgres:5432/botyard
     HENCHLY_MASTER_KEY: ${HENCHLY_MASTER_KEY:?Set HENCHLY_MASTER_KEY in .env}
+    COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-} # Composio apps: the api connects accounts, the worker runs tools
+    COMPOSIO_AUTH_CONFIGS: ${COMPOSIO_AUTH_CONFIGS:-}
 
 services:
   postgres:
@@ -40,6 +42,13 @@ services:
       APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHATS: ${TELEGRAM_CHATS:-}
+      SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+      SLACK_USERS: ${SLACK_USERS:-}
+      TEAMS_APP_ID: ${TEAMS_APP_ID:-}
+      TEAMS_APP_PASSWORD: ${TEAMS_APP_PASSWORD:-}
+      TEAMS_TENANT_ID: ${TEAMS_TENANT_ID:-}
+      TEAMS_USERS: ${TEAMS_USERS:-}
     ports: ["127.0.0.1:${API_PORT:-8787}:8787"]
     networks: [internal]
     depends_on: { postgres: { condition: service_healthy } }
@@ -54,6 +63,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-} # Gmail and Calendar: the worker swaps the saved refresh token for an access token
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/api}
+      OP_SERVICE_ACCOUNT_TOKEN: ${OP_SERVICE_ACCOUNT_TOKEN:-} # 1Password logins; only the worker holds it
+      HENCHLY_EMAIL_CHANNEL: ${HENCHLY_EMAIL_CHANNEL:-}
     extra_hosts: ["host.docker.internal:host-gateway"] # Ollama on the host
     networks: [internal, sandbox]
     depends_on:

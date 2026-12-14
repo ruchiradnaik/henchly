@@ -51,7 +51,8 @@ export const verification = pgTable('verification', {
   updatedAt: updated(),
 })
 
-export type Provider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter' | 'ollama'
+// claude-code and codex run the person's own CLI login on this machine (desktop app only).
+export type Provider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter' | 'ollama' | 'claude-code' | 'codex'
 
 export const bots = pgTable('bots', {
   id: text('id').primaryKey(),
@@ -68,13 +69,15 @@ export const bots = pgTable('bots', {
   chatStartedAt: timestamp('chat_started_at', { withTimezone: true }).notNull().defaultNow(),
   chatGrants: jsonb('chat_grants').$type<string[]>().notNull().default([]), // connectors the person approved for this whole chat
   currentChatId: text('current_chat_id'), // the chat new messages go to; see chats
+  isMain: boolean('is_main').notNull().default(false), // the main bot: Telegram's default, and the only one with ask_bot
   createdAt: created(),
 })
 
-// A person's link to an outside account (Google for Gmail and Calendar). The refresh token is AES-256-GCM, like bot keys.
+// A person's link to an outside account: Google (Gmail and Calendar), or Claude (the `claude setup-token` token for Claude Code bots).
+// The secret in refresh_enc is AES-256-GCM, like bot keys.
 export const connections = pgTable('connections', {
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  provider: text('provider').$type<'google'>().notNull(),
+  provider: text('provider').$type<'google' | 'claude'>().notNull(),
   refreshEnc: text('refresh_enc').notNull(),
   scopes: text('scopes').notNull().default(''),
   createdAt: created(),
@@ -95,7 +98,7 @@ export const items = pgTable('items', {
   botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
   runId: text('run_id'),
   chatId: text('chat_id'),
-  kind: text('kind').$type<'user' | 'bot' | 'step' | 'approval' | 'takeover'>().notNull(),
+  kind: text('kind').$type<'user' | 'bot' | 'step' | 'approval' | 'takeover'>().notNull(), // a hand-off is a 'step' with tool 'ask'
   data: jsonb('data').$type<Record<string, unknown>>().notNull(),
   createdAt: created(),
 }, (t) => [index('items_bot_idx').on(t.botId, t.createdAt)])
@@ -111,9 +114,43 @@ export const runs = pgTable('runs', {
   pending: jsonb('pending').$type<unknown>(), // paused tool calls, see worker/loop.ts
   steps: integer('steps').notNull().default(0),
   error: text('error'),
+  routineId: text('routine_id'), // set when a routine started this run
+  parentRunId: text('parent_run_id'), // set when another bot handed this run over with ask_bot
+  audio: text('audio'), // voice note (base64 data URL) waiting to be transcribed by the worker; cleared once it is text
+  origin: jsonb('origin').$type<RunOrigin>(), // set when the email channel started this run, so the worker answers by email
   createdAt: created(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+export type RunOrigin = { channel: 'email'; threadId: string; to: string; subject: string }
+
+// Small per-channel state that must survive a restart: Teams conversation references, email channel seen ids.
+export const channelState = pgTable('channel_state', {
+  key: text('key').primaryKey(), // e.g. teams:<aad object id>, email:<user id>
+  data: jsonb('data').$type<Record<string, any>>().notNull().default({}),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type Trigger = 'schedule' | 'email' | 'meeting'
+
+// Work a bot does on its own: on a schedule, on a new matching email, or before a meeting. See worker/routines.ts.
+export const routines = pgTable('routines', {
+  id: text('id').primaryKey(),
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  instruction: text('instruction').notNull(),
+  trigger: text('trigger').$type<Trigger>().notNull().default('schedule'),
+  cron: text('cron').notNull().default(''), // schedule only, 5 fields
+  timeZone: text('time_zone').notNull().default('UTC'),
+  query: text('query').notNull().default(''), // email only: a Gmail search
+  minutesBefore: integer('minutes_before').notNull().default(15), // meeting only
+  enabled: boolean('enabled').notNull().default(true),
+  chatId: text('chat_id'), // the routine's own chat, made on first run
+  seen: jsonb('seen').$type<string[]>().notNull().default([]), // email thread or event ids already handled, newest last
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+  lastStatus: text('last_status').notNull().default(''),
+  createdAt: created(),
+}, (t) => [index('routines_bot_idx').on(t.botId)])
 
 export const memory = pgTable('memory', {
   id: serial('id').primaryKey(),
