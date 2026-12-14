@@ -124,8 +124,13 @@ async function signIn(engine: Engine, userId: string | undefined) {
   if (engine === 'codex') return cliEnv()
   const token = userId ? await claudeToken(userId) : null
   if (!token) throw new Error('Sign in with Claude first: open this bot’s settings and press Sign in with Claude.')
-  return cliEnv({ CLAUDE_CODE_OAUTH_TOKEN: token })
+  return cliEnv(claudeAuthEnv(token))
 }
+
+// Newer `claude setup-token` prints sk-ant-at01- tokens, which Claude Code 2.1.x rejects in CLAUDE_CODE_OAUTH_TOKEN
+// ("Not logged in") but accepts as a bearer token. Older sk-ant-oat01- tokens still go in CLAUDE_CODE_OAUTH_TOKEN.
+export const claudeAuthEnv = (token: string): Record<string, string> =>
+  token.startsWith('sk-ant-at01-') ? { ANTHROPIC_AUTH_TOKEN: token } : { CLAUDE_CODE_OAUTH_TOKEN: token }
 
 export function cliModel(engine: Engine, model: string, userId?: string): LanguageModelV4 {
   return {

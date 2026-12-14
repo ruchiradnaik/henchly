@@ -129,7 +129,7 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
                 {PROVIDERS.filter((p) => desktop || !CLI.includes(p.id) || p.id === f.provider).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
               </select>
             </label>
-            <label>Model<input required value={f.model} onChange={(e) => set('model', e.target.value)} placeholder="model id" /></label>
+            <label>Model<input required pattern="\s*\S+\s*" title="A model id like claude-sonnet-5-5 or opus, not a display name like Opus 5.5" value={f.model} onChange={(e) => set('model', e.target.value)} placeholder="model id" /></label>
           </div>
           <div className="ed-row">
             {isCli

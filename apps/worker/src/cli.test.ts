@@ -4,7 +4,7 @@ import { generateText } from 'ai'
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cliModel } from './cli.ts'
+import { cliModel, claudeAuthEnv } from './cli.ts'
 
 // The saved Claude token, without a database: user u1 is signed in, anyone else is not.
 vi.mock('@henchly/core', async (orig) => ({ ...(await orig<typeof import('@henchly/core')>()), claudeToken: async (u: string) => (u === 'u1' ? 'sk-ant-oat01-testtoken' : null) }))
@@ -39,6 +39,11 @@ describe('CLI engines', () => {
     const env = await readFile(join(dir, 'claude.env'), 'utf8')
     expect(env).not.toContain('secret-master')
     expect(env).toContain('CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-testtoken') // signs in with the person's saved token
+  })
+
+  it('Claude Code: sk-ant-at01- tokens go in ANTHROPIC_AUTH_TOKEN', () => {
+    expect(claudeAuthEnv('sk-ant-at01-x')).toEqual({ ANTHROPIC_AUTH_TOKEN: 'sk-ant-at01-x' })
+    expect(claudeAuthEnv('sk-ant-oat01-x')).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' })
   })
 
   it('Claude Code: refuses to run before Sign in with Claude', async () => {

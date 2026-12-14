@@ -101,14 +101,14 @@ export function App() {
     refreshBots().catch(() => setError('Could not reach the Henchly server. Start it with pnpm dev.'))
   }, [])
 
-  // Open the first bot when the link names none (or one that no longer exists).
+  // Open the first bot when the link names none (or one that no longer exists); none left clears the chat.
   useEffect(() => {
-    if (bots?.length && !bots.some((b) => b.id === activeId)) setActiveId(bots[0].id)
+    if (bots && !bots.some((b) => b.id === activeId)) setActiveId(bots[0]?.id ?? '')
   }, [bots, activeId])
 
   useEffect(() => {
-    if (!activeId) return
     setItems([]); setThinking(null); setError(null); setScreenOpen(false)
+    if (!activeId) return
     getThread(activeId).then((t) => setItems(t.items)).catch((e: Error) => setError(e.message))
   }, [activeId])
 

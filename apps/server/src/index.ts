@@ -174,7 +174,9 @@ async function botFields(b: BotInput, creating: boolean) {
   if (b.job !== undefined) out.job = b.job.trim()
   if (creating || b.provider !== undefined) { if (!PROVIDERS.includes(b.provider as Provider)) throw new Error(`Provider must be one of ${PROVIDERS.join(', ')}`); out.provider = b.provider as Provider
     if (CLI_PROVIDERS.includes(out.provider) && !DESKTOP) throw new Error('Claude Code and Codex bots run only in the desktop app.') }
-  if (creating || b.model !== undefined) { if (!b.model?.trim()) throw new Error('Model is required'); out.model = b.model.trim() }
+  if (creating || b.model !== undefined) { if (!b.model?.trim()) throw new Error('Model is required')
+    if (/\s/.test(b.model.trim())) throw new Error('Model must be a model id like claude-sonnet-5-5 or opus, not a display name like "Opus 5.5".') // ids never have spaces
+    out.model = b.model.trim() }
   if (b.baseUrl !== undefined) out.baseUrl = b.baseUrl?.trim() || null
   if (b.apiKey?.trim()) out.keyEnc = encryptSecret(b.apiKey.trim())
   if (b.skills !== undefined) {

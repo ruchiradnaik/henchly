@@ -20,7 +20,7 @@ export const AGENT_BIN: Record<Agent, () => string> = {
 export function cliEnv(extra: Record<string, string> = {}) {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env))
-    if (v !== undefined && !/^(HENCHLY_|BETTER_AUTH|DATABASE_URL|GOOGLE_CLIENT|TELEGRAM|SLACK|TEAMS|COMPOSIO|OP_SERVICE|ANTHROPIC_API_KEY|OPENAI_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)/.test(k)) env[k] = v
+    if (v !== undefined && !/^(HENCHLY_|BETTER_AUTH|DATABASE_URL|GOOGLE_CLIENT|TELEGRAM|SLACK|TEAMS|COMPOSIO|OP_SERVICE|ANTHROPIC_API_KEY|OPENAI_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_AUTH_TOKEN)/.test(k)) env[k] = v
   const dirs = [join(homedir(), '.local', 'bin'), join(homedir(), '.claude', 'local'), '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.npm-global', 'bin')]
   env.PATH = [env.PATH ?? '', ...dirs].filter(Boolean).join(delimiter)
   return { ...env, ...extra }
@@ -46,4 +46,4 @@ export async function claudeToken(userId: string): Promise<string | null> {
 // A Claude sign-in token as `claude setup-token` prints it. Terminal colour codes are removed first.
 export const CLAUDE_TOKEN_RE = /sk-ant-o?at01-[A-Za-z0-9_-]{20,}/ // newer claude prints sk-ant-at01-, older sk-ant-oat01-
 // CSI and OSC codes, charset switches (ESC ( B), and other control characters except newline.
-export const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()*+][0-9A-Za-z]|\x1b[=>78]|[\x00-\x09\x0b-\x1f\x7f]/g, '')
+export const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()*+][0-9A-Za-z]|\x1b[=>78]|[\x00-\x09\x0b-\x1f\x7f]/g, '')
