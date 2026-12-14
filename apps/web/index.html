@@ -64,11 +64,11 @@
 
       <section class="section wrap" id="cast" aria-labelledby="cast-h">
         <h2 id="cast-h">A bot for each kind of errand.</h2>
-        <p class="lead">Every bot has a job, a memory and its own model and API key. Give the errands bot a fast cheap model and the research bot a local one that needs no key. By design, each key is encrypted at rest, used only for that bot's calls, and never shown to the model.</p>
+        <p class="lead">Every bot has a job, a memory and its own model and API key, or your own Claude Code or Codex sign-in. Give the errands bot a fast cheap model and the research bot a local one that needs no key. The primary bot hands each task to the right helper and gives you one answer. By design, each key is encrypted at rest, used only for that bot's calls, and never shown to the model.</p>
         <ul class="cast">
           <li><span class="av" data-av="primary" style="--s: 104px"></span><b>Primary</b><span>Morning brief and weekly plan; hands work to the others.</span><code>claude-sonnet-5-5</code></li>
           <li><span class="av" data-av="errands" style="--s: 104px"></span><b>Errands</b><span>Bookings, orders and comparisons.</span><code>claude-haiku-5-5</code></li>
-          <li><span class="av" data-av="inbox" style="--s: 104px"></span><b>Inbox</b><span>Sorts email, drafts replies, files bills.</span><code>gpt-5</code></li>
+          <li><span class="av" data-av="inbox" style="--s: 104px"></span><b>Inbox</b><span>Sorts email, drafts replies, files bills.</span><code>Codex, your ChatGPT account</code></li>
           <li><span class="av" data-av="watcher" style="--s: 104px"></span><b>Watcher</b><span>Price drops and page changes.</span><code>gemini-2.5-flash</code></li>
           <li><span class="av" data-av="research" style="--s: 104px"></span><b>Research</b><span>Answers and summaries.</span><code>qwen3, local, no key</code></li>
         </ul>
@@ -105,7 +105,7 @@
           <div class="card">
             <div class="card-head"><p class="card-title">Book and send invites</p><span class="state needs-you">Needs your OK</span></div>
             <p class="card-sum">Lantern House, Friday 20:00, 4 people.</p>
-            <p class="card-note">Approve or deny in the app, or from Telegram on your phone.</p>
+            <p class="card-note">Approve or deny in the app, or from Telegram, Slack, Teams or email.</p>
           </div>
           <div class="card">
             <div class="card-head"><p class="card-title">Take over the screen</p><span class="state needs-you">Needs you</span></div>
@@ -117,13 +117,13 @@
 
       <section class="section wrap" id="status" aria-labelledby="status-h">
         <h2 id="status-h">Where it is today.</h2>
-        <p class="lead">Henchly is early. Phases 1 and 2 run on your machine today: bots with their own model and key, a sandboxed browser, skills, memory, approvals and takeover, plus Telegram on your phone and Gmail and Calendar. Expect rough edges. This is the order the rest lands in.</p>
+        <p class="lead">Henchly is open source and Phases 1 to 4 run on your machine today: bots with their own model and key, a sandboxed browser, skills, memory, approvals and takeover; routines and bot hand-offs; and Telegram, Slack, Teams, email, voice notes and hundreds of apps. Expect rough edges. This is the order the rest lands in.</p>
         <ol class="roadmap">
           <li><b>Phase 1</b><span>One bot, skills, memory, approvals, web chat with takeover screen</span><em class="state done">Done</em></li>
           <li><b>Phase 2</b><span>Telegram on your phone, Gmail and Calendar over MCP, desktop app for macOS</span><em class="state done">Done</em></li>
-          <li class="now"><b>Phase 3</b><span>Many bots with a primary bot, routines on schedules and events</span><em class="state working">Next</em></li>
-          <li><b>Phase 4</b><span>Slack, Teams, email and voice; a vault for site logins</span><em class="state">Planned</em></li>
-          <li><b>Phase 5</b><span>Sharing and installing skills from a registry</span><em class="state">Planned</em></li>
+          <li><b>Phase 3</b><span>Many bots with a primary bot, routines on schedules and events</span><em class="state done">Done</em></li>
+          <li><b>Phase 4</b><span>Slack, Teams, email and voice; 1Password for site logins; Claude Code, Codex and Composio apps</span><em class="state done">Done</em></li>
+          <li class="now"><b>Phase 5</b><span>Sharing and installing skills from a registry</span><em class="state working">Next</em></li>
           <li><b>Phase 6</b><span>Mobile app, signed desktop releases for macOS and Windows</span><em class="state">Planned</em></li>
         </ol>
       </section>
@@ -139,6 +139,7 @@
           <li class="cmd"><code>docker compose up --build -d</code><button class="copy" data-copy="docker compose up --build -d">Copy</button></li>
         </ol>
         <p class="aside-note">Run the third command twice and paste the results into <code>HENCHLY_MASTER_KEY</code> and <code>BETTER_AUTH_SECRET</code> in <code>.env</code>. Then open <code>http://localhost:5173/app/</code>, create the owner account and add a bot with your API key, or point it at Ollama.</p>
+        <p class="aside-note">Prefer an app? Build the macOS or Windows desktop app from <code>apps/desktop</code>; the README has the steps.</p>
       </section>
     </main>
 
