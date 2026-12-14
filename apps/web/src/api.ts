@@ -41,7 +41,9 @@ export const getChats = (id: string) => send<Chat[]>('GET', `/api/bots/${encodeU
 export const openChat = (id: string, chatId: string) => send<{ chatId: string }>('POST', `/api/bots/${encodeURIComponent(id)}/chats/${encodeURIComponent(chatId)}/open`)
 export const newChat = (id: string) => send<{ ok: true }>('POST', `/api/bots/${encodeURIComponent(id)}/new-chat`)
 export const stopBot = (id: string) => send<{ stopped: number }>('POST', `/api/bots/${encodeURIComponent(id)}/stop`)
-export const getConnections = () => send<{ google: { available: boolean; connected: boolean }; desktop: boolean }>('GET', '/api/connections')
+export const getConnections = () => send<{ google: { available: boolean; connected: boolean }; speech: string | null; desktop: boolean }>('GET', '/api/connections')
+export const saveSpeechKey = (provider: string, key: string) => send('PUT', '/api/connections/speech', { provider, key })
+export const removeSpeechKey = () => send('DELETE', '/api/connections/speech')
 // Desktop app: a one-use link the app opens in the system browser (Google refuses embedded windows).
 export const connectGoogleTicket = () => send<{ url: string }>('POST', '/api/connect/google/ticket')
 export const disconnectGoogle = () => send('DELETE', '/api/connections/google')

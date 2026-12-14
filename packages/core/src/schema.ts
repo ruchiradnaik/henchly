@@ -73,11 +73,12 @@ export const bots = pgTable('bots', {
   createdAt: created(),
 })
 
-// A person's link to an outside account: Google (Gmail and Calendar), or Claude (the `claude setup-token` token for Claude Code bots).
+// A person's link to an outside account: Google (Gmail and Calendar), Claude (the `claude setup-token` token for Claude Code bots),
+// or a speech key for voice notes (scopes holds its provider: openai, google or xai).
 // The secret in refresh_enc is AES-256-GCM, like bot keys.
 export const connections = pgTable('connections', {
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  provider: text('provider').$type<'google' | 'claude'>().notNull(),
+  provider: text('provider').$type<'google' | 'claude' | 'speech'>().notNull(),
   refreshEnc: text('refresh_enc').notNull(),
   scopes: text('scopes').notNull().default(''),
   createdAt: created(),

@@ -2,7 +2,7 @@ import { generateText, transcribe, type TranscriptionModel, type LanguageModel, 
 import { and, desc, eq, inArray, ne, notInArray } from 'drizzle-orm'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { db, bots, runs, items, chats, memory, usage, audit, routines, publish, decryptSecret, redact, loadSkills, currentChat, handoffDone, type Skill } from '@henchly/core'
+import { db, bots, runs, items, chats, memory, usage, audit, routines, connections, publish, decryptSecret, redact, loadSkills, currentChat, handoffDone, type Skill } from '@henchly/core'
 import { gate, toolSet, label, toolGroup, type Call } from './tools.ts'
 import { makeModel, makeTranscriber } from './model.ts'
 import { openMcp, type Mcp } from './mcp.ts'
@@ -243,7 +243,9 @@ export async function runRun(runId: string, opts: { model?: LanguageModel; mcp?:
     key = bot.keyEnc ? decryptSecret(bot.keyEnc) : null
     if (run.audio) {
       // A voice note: turn it into the person's message first. The audio is dropped once it is text.
-      const { text } = await transcribe({ model: opts.transcriber ?? makeTranscriber(bot, key), audio: run.audio.slice(run.audio.indexOf(',') + 1) })
+      const speech = await db.query.connections.findFirst({ where: and(eq(connections.userId, bot.userId), eq(connections.provider, 'speech')) })
+      const transcriber = opts.transcriber ?? (speech ? makeTranscriber({ provider: speech.scopes }, decryptSecret(speech.refreshEnc)) : makeTranscriber(bot, key))
+      const { text } = await transcribe({ model: transcriber, audio: run.audio.slice(run.audio.indexOf(',') + 1) })
       const said = text.trim() || '(The voice note had no words.)'
       const u = await db.query.items.findFirst({ where: and(eq(items.runId, runId), eq(items.kind, 'user')) })
       if (u) await putItem(ctx, 'user', { ...u.data, text: `🎤 ${said}` }, u.id)

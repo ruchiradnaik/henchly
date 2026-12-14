@@ -63,7 +63,8 @@ export function confirmForm(schema: any): Record<string, unknown> | null {
 // Opens the bot's connectors for one run. Returns null when it has none.
 export async function openMcp(bot: Pick<typeof bots.$inferSelect, 'userId' | 'connectors'>): Promise<Mcp | null> {
   const wanted = bot.connectors.filter((c): c is Connector => Object.hasOwn(CONNECTORS, c))
-  const apps = composioOn() ? bot.connectors.filter((c) => c.startsWith('composio:') && composioApps().has(c.slice(9))) : []
+  const added = composioOn() && bot.connectors.some((c) => c.startsWith('composio:')) ? await composioApps() : new Map()
+  const apps = bot.connectors.filter((c) => c.startsWith('composio:') && added.has(c.slice(9)))
   if (!wanted.length && !apps.length) return null
   const google = wanted.length ? await openGoogle(bot.userId, wanted) : null
   const tools = new Map(google?.tools)

@@ -6,7 +6,7 @@ import type { Context, Hono } from 'hono'
 import { and, eq } from 'drizzle-orm'
 import {
   db, audit, connections, encryptSecret, whichCli, cliEnv, codexSignedIn, stripAnsi, CLAUDE_TOKEN_RE,
-  composioOn, composioApps, composioConnected, composioLink, type Agent,
+  composioOn, composioApps, composioConnected, composioLink, composioSearch, composioAdd, type Agent,
 } from '@henchly/core'
 
 type App = Hono<{ Variables: { userId: string } }>
@@ -126,7 +126,24 @@ export function agentRoutes(app: App, o: { desktop: boolean; appBase: string }) 
   app.get('/composio', async (c) => {
     if (!composioOn()) return c.json({ available: false, apps: [] })
     const connected = await composioConnected(c.get('userId')).catch((e) => { console.error(`composio: ${(e as Error).message}`); return null })
-    return c.json({ available: true, error: connected ? undefined : 'Could not reach Composio.', apps: [...composioApps().keys()].map((slug) => ({ slug, connected: !!connected?.has(slug) })) })
+    return c.json({ available: true, error: connected ? undefined : 'Could not reach Composio.', apps: [...(await composioApps()).keys()].map((slug) => ({ slug, connected: !!connected?.has(slug) })) })
+  })
+
+  // Find apps to add, then add one to the Composio project (shared by all bots).
+  app.get('/composio/search', async (c) => {
+    const q = (c.req.query('q') ?? '').trim().slice(0, 60)
+    if (!composioOn()) return c.json({ apps: [] })
+    try { return c.json({ apps: await composioSearch(q) }) } catch (e) { return c.json({ error: (e as Error).message }, 502) }
+  })
+
+  app.post('/composio/apps', async (c) => {
+    if (!composioOn()) return c.json({ error: 'Composio is not set up.' }, 400)
+    const { slug } = await c.req.json<{ slug?: string }>().catch(() => ({ slug: undefined }))
+    try {
+      await composioAdd(String(slug ?? ''))
+      await db.insert(audit).values({ botId: '', action: 'composio-app-added', detail: { userId: c.get('userId'), slug } })
+      return c.json({ ok: true })
+    } catch (e) { return c.json({ error: (e as Error).message }, 400) }
   })
 
   app.post('/composio/connect/:app', async (c) => {

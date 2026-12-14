@@ -24,13 +24,13 @@ export function makeModel(bot: { provider: Provider; model: string; baseUrl: str
   }
 }
 
-// Speech-to-text with the bot's own provider and key, for voice notes. Only these providers offer it.
-export function makeTranscriber(bot: { provider: Provider }, apiKey: string | null): TranscriptionModel {
+// Speech-to-text for voice notes: the person's speech key if set, else the bot's own provider and key. Only these providers offer it.
+export function makeTranscriber(bot: { provider: Provider | string }, apiKey: string | null): TranscriptionModel {
   const key = apiKey ?? ''
   switch (bot.provider) {
-    case 'openai': return createOpenAI({ apiKey: key }).transcription('gpt-4o-mini-transcribe')
+    case 'openai': return createOpenAI({ apiKey: key }).transcription('gpt-4o-transcribe')
     case 'google': return createGoogleGenerativeAI({ apiKey: key }).transcription('gemini-3.5-transcribe')
     case 'xai': return createXai({ apiKey: key }).transcription()
-    default: throw new Error(`Voice notes need a bot on OpenAI, Google or xAI; this one uses ${bot.provider}. Type the message instead.`)
+    default: throw new Error(`Voice notes need a speech key. Add an OpenAI, Google or xAI key under Voice notes in any bot's settings, or type the message instead.`)
   }
 }
