@@ -7,7 +7,7 @@ const submit = { ref: 4, action: 'Book table', summary: 'Lantern House, Fri 20:0
 
 describe('approval gate', () => {
   it('never runs a risky tool directly', () => {
-    for (const [name, def] of Object.entries(TOOLS)) if (def.risk === 'risky') expect(gate(call(name, submit)).kind).toBe('approve')
+    for (const [name, def] of Object.entries(TOOLS)) if (def.risk === 'risky') expect(gate(call(name, name === 'host_delete' ? { path: '~/Desktop/old' } : submit)).kind).toBe('approve')
   })
   it('ignores the model claiming approval', () => {
     const g = gate(call('browser_submit', { ...submit, approved: true, skipApproval: true }))

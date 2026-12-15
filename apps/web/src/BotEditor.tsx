@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Plus, X } from 'lucide-react'
-import { connectGoogleTicket, removeSpeechKey, saveSpeechKey, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, deleteBot, type Bot, type BotInput, type Provider } from './api'
+import { Plus, Search, X } from 'lucide-react'
+import { removeSkill, skillFile, type SkillInfo, connectGoogleTicket, removeSpeechKey, saveSpeechKey, createBot, createSkill, disconnectGoogle, forget, getConnections, getMemory, getSkills, testKey, updateBot, deleteBot, type Bot, type BotInput, type Provider } from './api'
 import { avatarSVG, kindOf, KINDS } from './avatar'
 import { Routines } from './Routines'
 import { AgentSignIn, ComposioApps } from './Integrations'
+import { SkillStore } from './SkillStore'
 
 const PROVIDERS: { id: Provider; label: string; model: string }[] = [
   { id: 'anthropic', label: 'Anthropic', model: 'claude-sonnet-5-5' },
@@ -24,14 +25,17 @@ type Draft = { name: string; description: string; instructions: string }
 export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | null; onClose: () => void; onSaved: (b: Bot) => void; onDeleted: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [f, setF] = useState<BotInput>(() => bot
-    ? { name: bot.name, job: bot.job, provider: bot.provider, model: bot.model, baseUrl: bot.baseUrl, skills: bot.skills, connectors: bot.connectors, isMain: bot.isMain }
-    : { name: '', job: '', provider: 'anthropic', model: PROVIDERS[0].model, baseUrl: null, skills: [], connectors: [], isMain: false })
+    ? { name: bot.name, job: bot.job, provider: bot.provider, model: bot.model, baseUrl: bot.baseUrl, skills: bot.skills, connectors: bot.connectors, folders: bot.folders, isMain: bot.isMain }
+    : { name: '', job: '', provider: 'anthropic', model: PROVIDERS[0].model, baseUrl: null, skills: [], connectors: [], folders: [], isMain: false })
   const [apiKey, setApiKey] = useState('')
-  const [skills, setSkills] = useState<{ name: string; description: string }[]>([])
+  const [skills, setSkills] = useState<SkillInfo[]>([])
+  const [store, setStore] = useState(false)
+  const [skillMsg, setSkillMsg] = useState<string | null>(null)
   const [google, setGoogle] = useState<{ available: boolean; connected: boolean } | null>(null)
   const [composioSlugs, setComposioSlugs] = useState<string[]>([])
   const [desktop, setDesktop] = useState(false)
   const [speech, setSpeech] = useState<string | null>(null)
+  const [folderNew, setFolderNew] = useState('')
   const [speechNew, setSpeechNew] = useState({ provider: 'openai', key: '' })
   const [facts, setFacts] = useState<{ id: number; fact: string }[]>([])
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -52,6 +56,8 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
   const set = <K extends keyof BotInput>(k: K, v: BotInput[K]) => setF((o) => ({ ...o, [k]: v }))
   const toggleSkill = (name: string) =>
     set('skills', f.skills.includes(name) ? f.skills.filter((x) => x !== name) : [...f.skills, name])
+
+  const addFolder = () => { const p = folderNew.trim(); if (p && !f.folders.includes(p)) set('folders', [...f.folders, p]); setFolderNew('') }
 
   const toggleConnector = (name: string) =>
     set('connectors', f.connectors.includes(name) ? f.connectors.filter((x) => x !== name) : [...f.connectors, name])
@@ -89,6 +95,20 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
     try { const r = await testKey(bot.id); setMsg({ ok: r.ok, text: r.ok ? `Key works. ${r.message}` : r.message }) }
     catch (err) { setMsg({ ok: false, text: (err as Error).message }) }
     finally { setBusy(false) }
+  }
+
+  function installed(s: SkillInfo) {
+    setSkills((list) => [...list.filter((x) => x.name !== s.name), s].sort((a, b) => a.name.localeCompare(b.name)))
+    if (!f.skills.includes(s.name)) set('skills', [...f.skills, s.name])
+    setSkillMsg(`Installed ${s.name} and switched it on. Save to keep it on for this bot.`)
+  }
+  async function share(name: string) {
+    try { await navigator.clipboard.writeText(await skillFile(name)); setSkillMsg(`Copied ${name}'s SKILL.md. Put it in a folder in a public GitHub repo and share the folder link; anyone can install it from that link.`) }
+    catch (e) { setSkillMsg((e as Error).message) }
+  }
+  async function uninstall(name: string) {
+    try { await removeSkill(name); setSkills((l) => l.filter((x) => x.name !== name)); set('skills', f.skills.filter((x) => x !== name)); setSkillMsg(`Removed ${name}.`) }
+    catch (e) { setSkillMsg((e as Error).message) }
   }
 
   async function addSkill() {
@@ -161,12 +181,19 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
             return (
               <label key={s.name} className="ed-row ed-skill">
                 <span className="ed-skill-text"><b>{s.name}</b><small>{s.description}</small></span>
+                <button type="button" className="btn ghost small" onClick={(e) => { e.preventDefault(); share(s.name) }}>Share</button>
+                {s.source && <button type="button" className="btn ghost small" title={`Installed from ${s.source}`} onClick={(e) => { e.preventDefault(); uninstall(s.name) }}>Remove</button>}
                 <span className={`switch${on ? ' on' : ''}`}>
                   <input type="checkbox" checked={on} onChange={() => toggleSkill(s.name)} />
                 </span>
               </label>
             )
           })}
+          {skillMsg && <p className="ed-row muted small" role="status">{skillMsg}</p>}
+          {store ? <SkillStore onInstalled={installed} onClose={() => setStore(false)} />
+            : <button type="button" className="ed-row ed-add" onClick={() => { setStore(true); setDraft(null) }}>
+                <span className="ed-add-icon"><Search size={16} /></span>Browse skills
+              </button>}
           {draft ? (
             <div className="ed-row ed-draft" onKeyDown={(e) => { if (e.key === 'Enter' && !(e.target instanceof HTMLTextAreaElement)) { e.preventDefault(); addSkill() } }}>
               <label>Skill name<input autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="gift-ideas" /></label>
@@ -250,6 +277,23 @@ export function BotEditor({ bot, onClose, onSaved, onDeleted }: { bot: Bot | nul
               <span className="ed-skill-text"><b>Sign in with 1Password</b><small>The bot signs in to sites with the login saved for that site in your Henchly vault. It never sees the password. Needs OP_SERVICE_ACCOUNT_TOKEN in .env.</small></span>
               <span className={`switch${f.connectors.includes('vault') ? ' on' : ''}`}><input type="checkbox" checked={f.connectors.includes('vault')} onChange={() => toggleConnector('vault')} /></span>
             </label>
+          </section>
+        )}
+
+        {desktop && (
+          <section className="ed-group">
+            <h3 id="ed-folders">Folders on this computer</h3>
+            <p className="ed-row muted small">The bot can list, make, move and rename files only inside these folders. With your Desktop folder listed, it can also sort your desktop icons. Deleting moves to the Trash (Recycle Bin on Windows) and asks you first.</p>
+            {f.folders.map((p) => (
+              <div key={p} className="ed-row ed-fact"><span>{p}</span>
+                <button type="button" className="btn ghost" onClick={() => set('folders', f.folders.filter((x) => x !== p))}>Remove</button>
+              </div>
+            ))}
+            <div className="ed-row ed-fact">
+              <input aria-label="Folder path" value={folderNew} onChange={(e) => setFolderNew(e.target.value)} placeholder="~/Desktop or C:\Users\you\Downloads"
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addFolder() } }} />
+              <button type="button" className="btn ghost" disabled={!folderNew.trim()} onClick={addFolder}>Add</button>
+            </div>
           </section>
         )}
 

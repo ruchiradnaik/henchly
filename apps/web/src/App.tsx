@@ -4,6 +4,7 @@ import { ArrowUp, Brain, Check, FileText, Globe, History, Loader, Mail, Menu, Mi
 import { currentTheme, toggleTheme } from './theme'
 import { decide, getBots, getChats, getThread, handBack, newChat, openChat, sendMessage, sendVoice, stopBot, type Chat, type Bot, type Item, type RunEvent } from './api'
 import { BotEditor } from './BotEditor'
+import { Board } from './Board'
 import { signOut } from './Login'
 import { avatarSVG, kindOf, KINDS } from './avatar'
 
@@ -44,6 +45,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [navOpen, setNavOpen] = useState(false)
+  const [boardTick, setBoardTick] = useState(0)
   const [screenOpen, setScreenOpen] = useState(false)
   // Pane sizes the person dragged to, kept between visits.
   const [sideW, setSideW] = useState(() => Number(localStorage.getItem('henchly.sideW')) || 284)
@@ -91,6 +93,7 @@ export function App() {
     const es = new EventSource('/api/events')
     es.addEventListener('bot', (e) => {
       const ev = JSON.parse((e as MessageEvent).data) as { botId: string; event: string; name?: string; status?: string }
+      if (ev.event === 'widget') { setBoardTick((t) => t + 1); return }
       if (ev.event === 'routine') notify(`Routine ${ev.name ?? ''}: ${ev.status ?? ''}`.trim(), 'Open Henchly to read it.')
       refreshBots().catch(() => {})
     })
@@ -276,6 +279,7 @@ export function App() {
             ))}
           </ul>
         </nav>
+        <Board tick={boardTick} onOpenBot={pick} />
       </aside>
 
       <main className="thread" aria-label={bot ? `Chat with ${bot.name}` : 'Chat'}>

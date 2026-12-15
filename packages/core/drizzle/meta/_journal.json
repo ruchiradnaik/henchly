@@ -50,6 +50,20 @@
       "when": 1796990298471,
       "tag": "0006_phase4",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797350607184,
+      "tag": "0007_phase5b_folders",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797354462346,
+      "tag": "0008_phase5b_widgets",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "bots" ADD COLUMN "folders" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -1,10 +1,10 @@
 export type Provider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter' | 'ollama' | 'claude-code' | 'codex'
 export type Bot = {
   id: string; name: string; provider: Provider; model: string; job: string; state: 'idle' | 'working' | 'needs-you'; preview?: string
-  baseUrl: string | null; skills: string[]; connectors: string[]; hasKey: boolean; isMain: boolean
+  baseUrl: string | null; skills: string[]; connectors: string[]; folders: string[]; hasKey: boolean; isMain: boolean
 }
 // apiKey is write-only: sent when set or replaced, never returned.
-export type BotInput = { name: string; job: string; provider: Provider; model: string; baseUrl: string | null; skills: string[]; connectors: string[]; isMain: boolean; apiKey?: string }
+export type BotInput = { name: string; job: string; provider: Provider; model: string; baseUrl: string | null; skills: string[]; connectors: string[]; folders: string[]; isMain: boolean; apiKey?: string }
 
 export type Takeover = { url: string; title: string; prompt: string; log: string[] }
 
@@ -32,10 +32,21 @@ export const createBot = (b: BotInput) => send<Bot>('POST', '/api/bots', b)
 export const updateBot = (id: string, b: Partial<BotInput>) => send<Bot>('PATCH', `/api/bots/${encodeURIComponent(id)}`, b)
 export const deleteBot = (id: string) => send('DELETE', `/api/bots/${encodeURIComponent(id)}`)
 export const testKey = (id: string) => send<{ ok: boolean; message: string }>('POST', `/api/bots/${encodeURIComponent(id)}/test-key`)
-export const getSkills = () => send<{ name: string; description: string }[]>('GET', '/api/skills')
+export type SkillInfo = { name: string; description: string; source?: string | null } // source: the link it was installed from
+export const getSkills = () => send<SkillInfo[]>('GET', '/api/skills')
+export type RegistrySkill = { name: string; description: string; url: string; installed: boolean }
+export const getRegistry = () => send<RegistrySkill[]>('GET', '/api/registry')
+export type SkillPreview = { name: string; description: string; body: string; source: string; exists: boolean }
+export const previewSkill = (url: string) => send<SkillPreview>('POST', '/api/skills/preview', { url })
+export const installSkill = (url: string, replace = false) => send<SkillInfo>('POST', '/api/skills/install', { url, replace })
+export const removeSkill = (name: string) => send<{ ok: boolean }>('DELETE', `/api/skills/${encodeURIComponent(name)}`)
+export const skillFile = (name: string) => fetch(`/api/skills/${encodeURIComponent(name)}/file`).then((r) => (r.ok ? r.text() : Promise.reject(new Error('Could not read the skill'))))
 export const createSkill = (s: { name: string; description: string; instructions: string }) =>
   send<{ name: string; description: string }>('POST', '/api/skills', s)
 export const getMemory = (id: string) => send<{ id: number; fact: string }[]>('GET', `/api/bots/${encodeURIComponent(id)}/memory`)
+export type Widget = { botId: string; bot: string; title: string; value: string; lines: string[]; updatedAt: string }
+export const getWidgets = () => send<Widget[]>('GET', '/api/widgets')
+export const removeWidget = (botId: string, title: string) => send<{ ok: boolean }>('DELETE', `/api/bots/${encodeURIComponent(botId)}/widgets/${encodeURIComponent(title)}`)
 export type Chat = { id: string; title: string; updatedAt: string; current: boolean }
 export const getChats = (id: string) => send<Chat[]>('GET', `/api/bots/${encodeURIComponent(id)}/chats`)
 export const openChat = (id: string, chatId: string) => send<{ chatId: string }>('POST', `/api/bots/${encodeURIComponent(id)}/chats/${encodeURIComponent(chatId)}/open`)
