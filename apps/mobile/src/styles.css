@@ -1,0 +1,49 @@
+/* Henchly on the phone: one column, safe areas, thumb-sized controls. Tokens and buttons come from web/src/base.css. */
+html, body, #root { height: 100%; }
+body { overscroll-behavior: none; }
+.muted { color: var(--mute); }
+.small { font-size: 13px; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+.btn.danger { background: var(--bad); color: #fff; }
+
+.m-screen { min-height: 100%; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.m-pad { padding: 16px; }
+.m-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.m-head h1 { flex: 1; font-size: 17px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-who { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.m-acts { display: flex; align-items: center; gap: 8px; }
+.m-empty { display: grid; gap: 14px; justify-items: start; color: var(--mute); }
+
+.m-list { display: grid; gap: 2px; padding: 8px; }
+.m-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px; border: 0; border-radius: 16px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.m-row:active { background: var(--surface); }
+.m-row-text { display: grid; }
+.m-row-text b { font-weight: 600; }
+.m-row-text small { font-size: 13px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.m-chat { height: 100%; }
+.m-thread { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 14px; }
+.m-hint { margin: auto 8px; text-align: center; font-size: 14px; }
+.m-msg { max-width: 88%; padding: 10px 14px; font-size: 15.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.m-msg.user { align-self: flex-end; background: var(--bubble); color: var(--on-bubble); border-radius: 20px 20px 6px 20px; white-space: pre-wrap; }
+.m-msg.bot { align-self: flex-start; background: var(--surface); border-radius: 20px 20px 20px 6px; }
+.m-msg.bot > * + * { margin-top: 8px; }
+.m-msg.bot ul { padding-left: 20px; list-style: disc; }
+.m-msg.bot ol { padding-left: 20px; list-style: decimal; }
+.m-step { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--mute); padding-left: 4px; }
+.m-step.ok svg { color: var(--ok); }
+.m-step.fail { color: var(--bad); }
+
+.m-compose { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bg); }
+.m-compose textarea { flex: 1; resize: none; max-height: 140px; padding: 10px 14px; border-radius: 20px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); font: 16px/1.4 var(--sans); }
+.m-compose .send { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.m-compose .icon-btn { width: 42px; height: 42px; }
+
+.m-form { display: grid; gap: 14px; padding-bottom: 24px; }
+.m-form > label, .m-form > section, .m-form > p, .m-form > button.btn { margin: 0 16px; }
+.m-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--mute); }
+.m-form input, .m-form select { padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); font: 16px var(--sans); }
+.m-mem { display: grid; gap: 8px; }
+.m-mem h2 { font-size: 15px; font-weight: 600; }
+.m-fact { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }

@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "Model APIs and web pages over HTTPS, phone screens through links, and the local store.",
+  "windows": ["main"],
+  "platforms": ["iOS", "android", "macOS", "windows", "linux"],
+  "permissions": [
+    "core:default",
+    "store:default",
+    { "identifier": "http:default", "allow": [{ "url": "https://*" }, { "url": "https://*:*" }] },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://*" }, { "url": "http://*" }, { "url": "tel:*" }, { "url": "sms:*" }, { "url": "mailto:*" },
+        { "url": "geo:*" }, { "url": "maps:*" }, { "url": "whatsapp:*" }, { "url": "tg:*" }, { "url": "spotify:*" }
+      ]
+    }
+  ]
+}
