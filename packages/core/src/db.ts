@@ -19,6 +19,7 @@ export type BusEvent =
   | { botId: string; event: 'error'; message: string }
   | { botId: string; event: 'key-test'; ok: boolean; message: string }
   | { botId: string; event: 'routine'; name: string; status: string } // a routine run ended
+  | { botId: string; event: 'widget' } // a widget changed; the Board reloads
 
 export const CHANNEL = 'henchly_events'
 export const publish = (e: BusEvent) => pool.query('select pg_notify($1, $2)', [CHANNEL, JSON.stringify(e)])

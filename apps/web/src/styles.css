@@ -168,6 +168,7 @@ html, body { overflow: hidden; overscroll-behavior: none; }
   .side { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; overflow: visible; position: relative; z-index: 15; }
   .only-narrow { display: grid; }
   .bots { display: none; }
+  .board { display: none; }
   .side.open .bots { display: flex; position: absolute; left: 10px; right: 10px; top: 62px; padding: 12px; background: var(--side); border: 1px solid var(--line); border-radius: 22px; box-shadow: var(--shadow); }
   .thread { --col: 14px; }
   .thread-head > .state { display: none; }
@@ -256,3 +257,19 @@ html, body { overflow: hidden; overscroll-behavior: none; }
 .history-item.on { background: var(--surface); }
 .history-title { font-size: 14px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-item small { font-size: 12px; color: var(--mute); }
+
+/* Board: widgets the bots keep up to date, under the bot list. */
+.board { display: grid; gap: 8px; margin-top: 16px; }
+.board-h { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute); padding: 0 10px; }
+.widget { display: grid; gap: 4px; padding: 10px 12px; border-radius: 14px; background: var(--raised); border: 1px solid var(--line); }
+.widget header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.widget-title { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widget-x { width: 24px; height: 24px; }
+.widget-value { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.widget-lines { margin: 0; padding-left: 16px; font-size: 13px; display: grid; gap: 2px; }
+.widget small { font-size: 12px; }
+
+/* Skill registry: picking and reading a skill before installing it. */
+.skill-pick { width: 100%; display: flex; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.skill-pick:hover { background: var(--surface); }
+.skill-body { max-height: 260px; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); font: 13px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; }

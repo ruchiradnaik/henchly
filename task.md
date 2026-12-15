@@ -154,7 +154,8 @@ Henchly installs on the owner's own machine: one owner per install, one sandbox.
 - Phase 2: done (2026-12-11). Telegram channel, Gmail and Calendar over MCP, live chat updates, plus the macOS desktop app, Stop, chat history and chat-wide connector approvals. Connectors by manifest moves to Phase 3, built when a third connector is wanted.
 - Phase 3: built (2026-12-11), on branch `phase-3`; database tests and demos open. See `phase3.md`.
 - Phase 4: built (2026-12-11): Slack, Teams, email and voice-note channels; 1Password sign-in. Database tests and demos open. See `phase4.md`.
-- Phase 5: sharing and installing skills from a registry.
+- Phase 5: built (2026-12-15) on branch `phase-5b`: skill registry (`registry/index.json`, `packages/core/src/registry.ts`). Browse skills in the bot editor, install from the registry or a GitHub link after reading the skill, Share copies a SKILL.md, Remove for installed skills. Only SKILL.md is installed; descriptions up to 1024 characters, steps up to 20,000. The registry URL works once `registry/` is on `main`; set `HENCHLY_REGISTRY_URL` to use another.
+- Phase 5b: desktop control in the desktop app: folders, desktop icons, widgets. See "Phase 5b" below.
 - Phase 6: mobile app; signed Windows and macOS desktop releases.
 - Later, only if people ask: multiple users per install (roles, per-user skills, a sandbox per user, operator console, teams). Until then, two people means two installs.
 
@@ -245,3 +246,48 @@ Needs Rust (`rustup`). CI: `.github/workflows/desktop.yml` builds macOS arm64 an
 - `target=_blank` links (in bot replies) do nothing in the window yet.
 - The sign-in screen still mentions `.env`; in the desktop app that is `henchly.env` in the data folder.
 - Secrets are in a 0600 file, not the OS keychain.
+
+# Phase 5b: desktop control (planned)
+
+Goal: a bot can tidy the person's own computer: make, move and rename folders and files, arrange desktop icons, and show results in a widget.
+
+Possible because in the desktop app the worker runs as a Node process on the host (`apps/desktop/sidecar.ts`); only the browser is in Docker. Desktop app only (`HENCHLY_DESKTOP=1`): a server install never gets these tools.
+
+Rule: every tool and skill here works on both macOS and Windows, and is tested on both. No slice ships for one OS only.
+
+## Slice 1: folders and files
+
+Built (2026-12-15) on branch `phase-5b`: `apps/worker/src/host.ts`, `packages/core/src/folders.ts`, migration `0007_phase5b_folders.sql`, "Folders on this computer" in the bot editor. Tests in `host.test.ts`. Trash checked on macOS; not yet tried in the desktop app or on Windows.
+
+
+- New tools in `apps/worker/src/tools.ts`, using `node:fs`:
+  - read: `host_list` (a folder's contents)
+  - write: `host_mkdir`, `host_move` (move or rename)
+  - risky (approval card): `host_delete`, which moves to the Trash (macOS) or Recycle Bin (Windows), never a permanent delete
+- Per bot: an allowlist of folders in the bot editor (e.g. Desktop, Downloads, Documents, found with `os.homedir()` on both OSes). Paths outside it are refused, after resolving symlinks and Windows junctions; compare paths case-insensitively on Windows.
+- Tests, on macOS and Windows: allowlist check (including `..`, symlinks, junctions, drive letters), delete goes to the Trash or Recycle Bin.
+
+## Slice 2: arrange desktop icons
+
+Built (2026-12-15) on branch `phase-5b`: `desktop_arrange` in `apps/worker/src/host.ts`, allowed only when the bot's folders include the desktop folder. Not yet run on either OS; the Windows COM script is untested.
+
+
+- One tool, `desktop_arrange` (write): sort or clean up desktop icons, one behaviour on both OSes.
+  - macOS: Finder via `osascript`. macOS asks once for permission to control Finder.
+  - Windows: PowerShell driving Explorer's desktop view (sort by name, type or date; auto-arrange). Exact icon positions are harder on Windows, so start with sort and clean up only.
+
+## Slice 3: widgets
+
+In-app part built (2026-12-15) on branch `phase-5b`: `widgets` table (migration `0008_phase5b_widgets.sql`), `widget_set` / `widget_remove` tools, `GET /api/widgets`, the Board under the bot list (`apps/web/src/Board.tsx`). Loop test in `loop.test.ts`. Not yet seen in the desktop app.
+
+
+- In-app: a bot saves a small card (title, numbers, a list) and the app shows it on a dashboard. No native code.
+- OS widget: one Henchly widget per OS, filled from the same JSON a bot writes; bots cannot create new widget types at runtime.
+  - macOS: WidgetKit, in Swift, in small, medium and large sizes.
+  - Windows 11: a widget provider for the Widgets board, which needs a packaged (MSIX) app.
+  - Both need signed builds, so this waits for Phase 6.
+
+## Open questions
+
+- Default allowlist: empty (the person adds folders) or the three above.
+- Whether `host_move` out of an allowlisted folder into another counts as risky.

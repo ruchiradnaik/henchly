@@ -10,8 +10,8 @@ import pg from 'pg'
 import { PgBoss } from 'pg-boss'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
-  db, pool, migrateDb, bots, items, runs, chats, memory, audit, connections, routines, encryptSecret, decryptSecret, loadSkills, createSkill,
-  composioApps, CHANNEL, JOB_RUN, JOB_KEY_TEST, JOB_ROUTINE, JOB_POLL, JOB_EMAIL, publish, newId, currentChat, handoffDone, type BusEvent, type Provider,
+  db, pool, migrateDb, bots, items, runs, chats, memory, widgets, audit, connections, routines, encryptSecret, decryptSecret, loadSkills, createSkill,
+  composioApps, checkFolders, registryIndex, fetchSkill, installSkill, uninstallSkill, skillSource, skillText, CHANNEL, JOB_RUN, JOB_KEY_TEST, JOB_ROUTINE, JOB_POLL, JOB_EMAIL, publish, newId, currentChat, handoffDone, type BusEvent, type Provider,
 } from '@henchly/core'
 import { setChannelDeps, forward } from './channels.ts'
 import { startTelegram } from './telegram.ts'
@@ -166,7 +166,7 @@ async function publicBots(userId: string, botId?: string) {
 const getBot = (c: Ctx, id: string) => db.query.bots.findFirst({ where: and(eq(bots.id, id), eq(bots.userId, c.get('userId'))) })
 
 type Ctx = Context<{ Variables: { userId: string } }>
-type BotInput = { name?: string; job?: string; provider?: string; model?: string; baseUrl?: string | null; apiKey?: string; skills?: string[]; connectors?: string[]; isMain?: boolean }
+type BotInput = { name?: string; job?: string; provider?: string; model?: string; baseUrl?: string | null; apiKey?: string; skills?: string[]; connectors?: string[]; folders?: string[]; isMain?: boolean }
 const CONNECTORS = ['gmail', 'calendar', 'vault']
 async function botFields(b: BotInput, creating: boolean) {
   const out: Partial<typeof bots.$inferInsert> = {}
@@ -190,6 +190,10 @@ async function botFields(b: BotInput, creating: boolean) {
     const bad = b.connectors.filter((x) => !CONNECTORS.includes(x) && !(x.startsWith('composio:') && apps.has(x.slice(9))))
     if (bad.length) throw new Error(`Unknown connectors: ${bad.join(', ')}`)
     out.connectors = [...new Set(b.connectors)]
+  }
+  if (b.folders !== undefined) {
+    out.folders = checkFolders(b.folders)
+    if (out.folders.length && !DESKTOP) throw new Error('Folders on this computer work only in the desktop app.')
   }
   if (b.isMain !== undefined) out.isMain = b.isMain === true
   return out
@@ -219,7 +223,40 @@ app.patch('/bots/:id', async (c) => {
   } catch (e) { return c.json({ error: (e as Error).message }, 400) }
 })
 
-app.get('/skills', async (c) => c.json([...(await loadSkills(SKILLS_DIR)).values()].map(({ name, description }) => ({ name, description }))))
+app.get('/skills', async (c) => c.json(await Promise.all([...(await loadSkills(SKILLS_DIR)).values()]
+  .map(async ({ name, description }) => ({ name, description, source: await skillSource(SKILLS_DIR, name) })))))
+
+// Phase 5: the skill registry. Installing always fetches again on the server; text from the browser is never saved.
+app.get('/registry', async (c) => {
+  try {
+    const have = await loadSkills(SKILLS_DIR)
+    return c.json((await registryIndex()).map((e) => ({ ...e, installed: have.has(e.name) })))
+  } catch (e) { return c.json({ error: (e as Error).message }, 502) }
+})
+app.post('/skills/preview', async (c) => {
+  const { url } = await body<{ url?: string }>(c)
+  try {
+    const f = await fetchSkill(String(url ?? ''))
+    return c.json({ name: f.skill.name, description: f.skill.description, body: f.skill.body, source: f.source, exists: (await loadSkills(SKILLS_DIR)).has(f.skill.name) })
+  } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+})
+app.post('/skills/install', async (c) => {
+  const { url, replace } = await body<{ url?: string; replace?: boolean }>(c)
+  try {
+    const s = await installSkill(SKILLS_DIR, await fetchSkill(String(url ?? '')), replace === true)
+    return c.json({ name: s.name, description: s.description }, 201)
+  } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+})
+app.delete('/skills/:name', async (c) => {
+  const name = c.req.param('name')
+  try { await uninstallSkill(SKILLS_DIR, name) } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+  await db.update(bots).set({ skills: sql`coalesce((select jsonb_agg(x) from jsonb_array_elements_text(${bots.skills}) x where x <> ${name}), '[]'::jsonb)` }).where(eq(bots.userId, c.get('userId')))
+  return c.json({ ok: true })
+})
+// Share: the SKILL.md as text, to paste into a GitHub repo or send to someone.
+app.get('/skills/:name/file', async (c) => {
+  try { return c.text(await skillText(SKILLS_DIR, c.req.param('name'))) } catch (e) { return c.json({ error: (e as Error).message }, 404) }
+})
 
 // A custom skill from the bot editor. Saved in the shared skills/ folder; the install has one owner.
 app.post('/skills', async (c) => {
@@ -339,6 +376,16 @@ app.post('/bots/:id/chats/:chatId/open', (c) => switchChat(c, c.req.param('id'),
 
 app.get('/bots/:id/memory', async (c) =>
   !(await getBot(c, c.req.param('id'))) ? c.json({ error: 'Unknown bot' }, 404) : c.json(await db.select({ id: memory.id, fact: memory.fact }).from(memory).where(eq(memory.botId, c.req.param('id'))).orderBy(desc(memory.createdAt))))
+
+// The Board: every widget of the person's bots, newest first.
+app.get('/widgets', async (c) => c.json(await db.select({ botId: widgets.botId, bot: bots.name, title: widgets.title, value: widgets.value, lines: widgets.lines, updatedAt: widgets.updatedAt })
+  .from(widgets).innerJoin(bots, eq(bots.id, widgets.botId)).where(eq(bots.userId, c.get('userId'))).orderBy(desc(widgets.updatedAt))))
+
+app.delete('/bots/:id/widgets/:title', async (c) => {
+  if (!(await getBot(c, c.req.param('id')))) return c.json({ error: 'Unknown bot' }, 404)
+  await db.delete(widgets).where(and(eq(widgets.botId, c.req.param('id')), eq(widgets.title, c.req.param('title'))))
+  return c.json({ ok: true })
+})
 
 app.delete('/bots/:id/memory/:factId', async (c) => {
   if (!(await getBot(c, c.req.param('id')))) return c.json({ error: 'Unknown bot' }, 404)

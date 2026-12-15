@@ -1,0 +1,34 @@
+{
+  "skills": [
+    {
+      "name": "meeting-prep",
+      "description": "Prepare for the next meeting (or one the person names): who is in it, what it is about, and recent emails with those people. Read only.",
+      "url": "https://github.com/ruchiradnaik/henchly/tree/main/skills/meeting-prep"
+    },
+    {
+      "name": "morning-brief",
+      "description": "Today's meetings and the important unread emails, in a few short lines. Read only.",
+      "url": "https://github.com/ruchiradnaik/henchly/tree/main/skills/morning-brief"
+    },
+    {
+      "name": "price-watch",
+      "description": "Check a product page's price, compare it with the last check, and report whether it changed.",
+      "url": "https://github.com/ruchiradnaik/henchly/tree/main/skills/price-watch"
+    },
+    {
+      "name": "restaurant-booking",
+      "description": "Find and book a restaurant table that fits the person's time, party size and tastes, stopping for approval before the booking is confirmed.",
+      "url": "https://github.com/ruchiradnaik/henchly/tree/main/skills/restaurant-booking"
+    },
+    {
+      "name": "top-news",
+      "description": "Read the top stories on Hacker News and summarise the first three.",
+      "url": "https://github.com/ruchiradnaik/henchly/tree/main/skills/top-news"
+    },
+    {
+      "name": "weather-brief",
+      "description": "Give a short weather brief for today and tomorrow for the person's city, with what to wear or bring.",
+      "url": "https://github.com/ruchiradnaik/henchly/tree/main/skills/weather-brief"
+    }
+  ]
+}

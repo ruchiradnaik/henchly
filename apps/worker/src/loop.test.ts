@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { MockLanguageModelV4, MockTranscriptionModelV4 } from 'ai/test'
 import { eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
-import { db, pool, migrateDb, users, bots, runs, items, audit, memory, chats, routines, connections, channelState } from '@henchly/core'
+import { db, pool, migrateDb, users, bots, runs, items, audit, memory, chats, routines, connections, channelState, widgets } from '@henchly/core'
 import { runRun, setEnqueue } from './loop.ts'
 import { startRoutine, pollTriggers } from './routines.ts'
 import { pollEmail, FOOTER } from './email.ts'
@@ -38,6 +38,16 @@ beforeAll(async () => {
 afterAll(async () => { await db.delete(bots).where(eq(bots.id, botId)); await pool.end() })
 
 describe('agent loop', () => {
+  it('keeps one widget per title: set, update, remove', async () => {
+    const run = (...cs: [string, unknown][]) => newRun('watch the price').then(async (id) => { await runRun(id, { model: new MockLanguageModelV4({ doGenerate: [calls(...cs), text('Done.')] }), mcp: null }); return id })
+    await run(['widget_set', { title: 'Lamp price', value: '€50', lines: ['Shop A'] }])
+    await run(['widget_set', { title: 'Lamp price', value: '€42' }])
+    const rows = await db.select().from(widgets).where(eq(widgets.botId, botId))
+    expect(rows.map((w) => [w.title, w.value, w.lines])).toEqual([['Lamp price', '€42', []]])
+    await run(['widget_remove', { title: 'Lamp price' }])
+    expect(await db.select().from(widgets).where(eq(widgets.botId, botId))).toEqual([])
+  })
+
   it('asks once per connector, then runs it without a card when approved for this chat', async () => {
     const seen: boolean[] = []
     const mcp = calendarMcp(seen)

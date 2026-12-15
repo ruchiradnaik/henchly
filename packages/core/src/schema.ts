@@ -65,6 +65,7 @@ export const bots = pgTable('bots', {
   keyEnc: text('key_enc'), // AES-256-GCM, see crypto.ts. Never select into API responses.
   skills: jsonb('skills').$type<string[]>().notNull().default([]),
   connectors: jsonb('connectors').$type<string[]>().notNull().default([]), // e.g. gmail, calendar; see worker/mcp.ts
+  folders: jsonb('folders').$type<string[]>().notNull().default([]), // absolute paths the host_* tools may touch; desktop app only, see worker/host.ts
   // The current chat: thread and model history start here. "New chat" moves it and clears chatGrants.
   chatStartedAt: timestamp('chat_started_at', { withTimezone: true }).notNull().defaultNow(),
   chatGrants: jsonb('chat_grants').$type<string[]>().notNull().default([]), // connectors the person approved for this whole chat
@@ -159,6 +160,15 @@ export const memory = pgTable('memory', {
   fact: text('fact').notNull(),
   createdAt: created(),
 })
+
+// Widgets: small cards a bot keeps up to date (a price, today's errands). One per bot and title; the app shows them on the Board.
+export const widgets = pgTable('widgets', {
+  botId: text('bot_id').notNull().references(() => bots.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  value: text('value').notNull().default(''), // the headline, e.g. "€42.90"
+  lines: jsonb('lines').$type<string[]>().notNull().default([]),
+  updatedAt: updated(),
+}, (t) => [primaryKey({ columns: [t.botId, t.title] })])
 
 export const usage = pgTable('usage', {
   id: serial('id').primaryKey(),

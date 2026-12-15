@@ -17,7 +17,7 @@ Website: https://ruchiradnaik.github.io/henchly/
 
 ## Status
 
-Phases 1 to 4 are built and run on your machine. Expect rough edges: Slack, Teams and 1Password have not yet been checked end to end against the real services, and desktop builds are unsigned. Next is Phase 5, sharing and installing skills from a registry. See [task.md](task.md) for the roadmap and [phase3.md](phase3.md) and [phase4.md](phase4.md) for what each phase built.
+Phases 1 to 4 are built and run on your machine. Expect rough edges: Slack, Teams and 1Password have not yet been checked end to end against the real services, and desktop builds are unsigned. Phase 5 (a skill registry) and Phase 5b (folders, desktop icons and widgets in the desktop app) are built on branch `phase-5b` and not yet tested by hand. See [task.md](task.md) for the roadmap and [phase3.md](phase3.md) and [phase4.md](phase4.md) for what each phase built.
 
 ## Run it with Docker
 
@@ -69,6 +69,8 @@ pnpm test:e2e     # end-to-end, in an isolated Docker stack
 ## Skills
 
 A skill is a folder with a `SKILL.md`: a name, a description and the steps. Write one by hand in `skills/`, or use **New custom skill** in a bot's settings. Scripts in skills run only in the sandbox.
+
+To install someone else's skill, use **Browse skills** in a bot's settings: pick one from the [registry](registry/README.md) or paste a GitHub link to a skill folder. You read the whole skill before it is installed. **Share** copies a skill's `SKILL.md`.
 
 ## Safety
 
