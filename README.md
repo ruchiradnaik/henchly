@@ -34,7 +34,11 @@ Everything else is optional and switched on by settings in `.env`: Google, Micro
 
 ## Desktop app (macOS, Windows)
 
-The desktop app runs the same app in a window, starts Postgres and the sandbox in Docker for you, and is the only way to use Claude Code and Codex as a bot's model. There are no signed releases yet, so build it yourself. You need Rust (`rustup`) and Docker.
+The desktop app runs the same app in a window, starts Postgres and the sandbox in Docker for you, and is the only way to use Claude Code and Codex as a bot's model. You need Docker.
+
+**[Download the latest release](https://github.com/ruchiradnaik/henchly/releases/latest)**: `.dmg` for macOS (Apple silicon), `-setup.exe` for Windows. The builds are not signed yet. On macOS, right-click Henchly.app and choose Open the first time (or run `xattr -cr /Applications/Henchly.app`). On Windows, choose More info, then Run anyway.
+
+To build it yourself instead, you also need Rust (`rustup`):
 
 ```bash
 pnpm install
