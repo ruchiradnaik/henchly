@@ -1,7 +1,8 @@
 import Markdown from 'react-markdown'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowUp, Check, Loader, Plus, Settings, Square, X } from 'lucide-react'
+import { ArrowLeft, ArrowUp, Check, Loader, Moon, Plus, Settings, Square, Sun, X } from 'lucide-react'
 import { avatarSVG, kindOf, KINDS } from '../../web/src/avatar.ts'
+import { currentTheme, toggleTheme } from '../../web/src/theme.ts'
 import { runTurn } from './agent.ts'
 import { PROVIDERS } from './model.ts'
 import { loadState, saveState, type Bot, type State } from './store.ts'
@@ -33,7 +34,7 @@ export function App() {
   }
   return (
     <main className="m-screen">
-      <header className="m-head"><h1>Henchly</h1><button className="icon-btn" aria-label="New bot" onClick={() => setScreen({ at: 'edit', id: null })}><Plus size={18} /></button></header>
+      <header className="m-head"><h1>Henchly</h1><ThemeButton /><button className="icon-btn" aria-label="New bot" onClick={() => setScreen({ at: 'edit', id: null })}><Plus size={18} /></button></header>
       {state.bots.length === 0 && (
         <div className="m-pad m-empty">
           <p>Bots run on this phone with your own API key. They can search the web, read pages, and get calls, texts, emails and calendar events ready for you to finish.</p>
@@ -49,6 +50,13 @@ export function App() {
       </ul>
     </main>
   )
+}
+
+// Light or dark, saved on the phone; until chosen, the phone's own setting.
+function ThemeButton() {
+  const [theme, setTheme] = useState(currentTheme)
+  const next = theme === 'dark' ? 'light' : 'dark'
+  return <button className="icon-btn" aria-label={`Switch to ${next} mode`} onClick={() => setTheme(toggleTheme())}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
 }
 
 function ChatScreen({ bot, state, onChange, onBack, onEdit }: { bot: Bot; state: State; onChange: () => void; onBack: () => void; onEdit: () => void }) {
