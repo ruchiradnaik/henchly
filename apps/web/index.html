@@ -14,7 +14,7 @@
     <header class="nav wrap">
       <a class="logo" href="./" aria-label="Henchly home"><span class="av" data-av="logo" style="--s: 28px"></span>Henchly</a>
       <nav aria-label="Sections"><a href="#cast">Bots</a><a href="#skills">Skills</a><a href="#safety">Safety</a><a href="#status">Status</a></nav>
-      <div class="nav-acts"><button class="icon-btn" id="theme-toggle" aria-label="Switch theme"></button><a class="btn ghost" href="https://github.com/ruchiradnaik/henchly">GitHub</a><a class="btn primary" href="#self-host">Self-host it</a></div>
+      <div class="nav-acts"><button class="icon-btn" id="theme-toggle" aria-label="Switch theme"></button><a class="btn ghost" href="https://github.com/ruchiradnaik/henchly">GitHub</a><a class="btn primary" href="https://github.com/ruchiradnaik/henchly/releases/latest">Download</a></div>
     </header>
 
     <main id="main">
@@ -22,7 +22,7 @@
         <div class="hero-copy">
           <h1>AI teammates you own.</h1>
           <p class="hero-sub"><b>Open-source bots for your errands.</b> Each one runs on your model and your key, learns new jobs from skill files, and asks before it books, buys or sends.</p>
-          <div class="acts"><a class="btn primary big" href="#self-host">Self-host it</a><a class="btn ghost big" id="demo-link" href="/app/">Open the demo</a></div>
+          <div class="acts"><a class="btn primary big" href="https://github.com/ruchiradnaik/henchly/releases/latest">Download for Mac or Windows</a><a class="btn ghost big" href="#self-host">Self-host it</a><a class="btn ghost big" id="demo-link" href="/app/">Open the demo</a></div>
         </div>
         <ul class="crew" aria-label="Five Henchly bots: Primary, Errands, Inbox, Watcher and Research">
           <li style="--k: 0.82"><span class="av" data-av="watcher"></span><span class="crew-tag">Watcher</span></li>
@@ -140,7 +140,7 @@
           <li class="cmd"><code>docker compose up --build -d</code><button class="copy" data-copy="docker compose up --build -d">Copy</button></li>
         </ol>
         <p class="aside-note">Run the third command twice and paste the results into <code>HENCHLY_MASTER_KEY</code> and <code>BETTER_AUTH_SECRET</code> in <code>.env</code>. Then open <code>http://localhost:5173/app/</code>, create the owner account and add a bot with your API key, or point it at Ollama.</p>
-        <p class="aside-note">Prefer an app? Build the macOS or Windows desktop app from <code>apps/desktop</code>, or the phone app for Android and iPhone from <code>apps/mobile</code>; the README has the steps.</p>
+        <p class="aside-note">Prefer an app? <a href="https://github.com/ruchiradnaik/henchly/releases/latest">Download the desktop app</a> for macOS (Apple silicon) or Windows. It needs Docker and is not signed yet, so the README explains how to open it the first time. The phone app for Android and iPhone builds from <code>apps/mobile</code>.</p>
       </section>
     </main>
 
