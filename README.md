@@ -17,7 +17,7 @@ Website: https://ruchiradnaik.github.io/henchly/
 
 ## Status
 
-Phases 1 to 4 are built and run on your machine. Expect rough edges: Slack, Teams and 1Password have not yet been checked end to end against the real services, and desktop builds are unsigned. Phase 5 (a skill registry) and Phase 5b (folders, desktop icons and widgets in the desktop app) are built on branch `phase-5b` and not yet tested by hand. See [task.md](task.md) for the roadmap and [phase3.md](phase3.md) and [phase4.md](phase4.md) for what each phase built.
+Phases 1 to 4 are built and run on your machine. Expect rough edges: Slack, Teams and 1Password have not yet been checked end to end against the real services, and desktop builds are unsigned. Phase 5 (a skill registry), Phase 5b (folders, desktop icons and widgets in the desktop app) and the first part of the phone app (Phase 6) are built and not yet tested by hand. See [task.md](task.md) for the roadmap and [phase3.md](phase3.md) and [phase4.md](phase4.md) for what each phase built.
 
 ## Run it with Docker
 
@@ -43,6 +43,18 @@ pnpm build        # Henchly.app and .dmg on macOS, an installer on Windows
 ```
 
 Settings go in `henchly.env` in the app's data folder (`~/Library/Application Support/app.henchly.desktop` on macOS), with the same names as `.env.example`.
+
+## Phone app (Android, iPhone)
+
+`apps/mobile` runs bots on the phone itself, with your own API key: web search, reading pages, memory, and calls, texts, emails, calendar events and directions that open the phone's own screen for you to finish. It does not connect to Henchly on your computer. You need Rust, plus the Android SDK and NDK for Android, or Xcode for iPhone.
+
+```bash
+cd apps/mobile
+pnpm tauri android build --debug --apk --target aarch64   # then: adb install the APK it prints
+pnpm tauri ios build --target aarch64-sim                  # iOS Simulator
+```
+
+A real iPhone needs your Apple ID added in Xcode, under Settings → Accounts. A free Apple ID works, but the app then stops opening after 7 days until you install it again.
 
 ## Develop
 

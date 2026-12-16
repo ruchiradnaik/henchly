@@ -77,7 +77,7 @@
       <section class="section wrap split" id="skills" aria-labelledby="skills-h">
         <div>
           <h2 id="skills-h">Teach a bot a new job with one file.</h2>
-          <p class="lead">Skills use the open Agent Skills format: a folder with a SKILL.md. Write your own or install one someone else wrote, then choose which bots get it. A bot reads only the name and description until a task needs the rest. By design, scripts inside a skill run only in the sandbox.</p>
+          <p class="lead">Skills use the open Agent Skills format: a folder with a SKILL.md. Write your own, or browse the registry and install one someone else wrote after reading it, then choose which bots get it. A bot reads only the name and description until a task needs the rest. By design, scripts inside a skill run only in the sandbox.</p>
           <p class="aside-note">The <code>requires</code> block is Henchly's addition; the format itself needs only a name and a description.</p>
         </div>
         <div class="file">
@@ -117,14 +117,15 @@
 
       <section class="section wrap" id="status" aria-labelledby="status-h">
         <h2 id="status-h">Where it is today.</h2>
-        <p class="lead">Henchly is open source and Phases 1 to 4 run on your machine today: bots with their own model and key, a sandboxed browser, skills, memory, approvals and takeover; routines and bot hand-offs; and Telegram, Slack, Teams, email, voice notes and hundreds of apps. Expect rough edges. This is the order the rest lands in.</p>
+        <p class="lead">Henchly is open source and Phases 1 to 4 run on your machine today: bots with their own model and key, a sandboxed browser, skills, memory, approvals and takeover; routines and bot hand-offs; and Telegram, Slack, Teams, email, voice notes and hundreds of apps. Phases 5 and 5b and the first part of the phone app are built and being tested. Expect rough edges. This is the order the rest lands in.</p>
         <ol class="roadmap">
           <li><b>Phase 1</b><span>One bot, skills, memory, approvals, web chat with takeover screen</span><em class="state done">Done</em></li>
           <li><b>Phase 2</b><span>Telegram on your phone, Gmail and Calendar over MCP, desktop app for macOS</span><em class="state done">Done</em></li>
           <li><b>Phase 3</b><span>Many bots with a primary bot, routines on schedules and events</span><em class="state done">Done</em></li>
           <li><b>Phase 4</b><span>Slack, Teams, email and voice; 1Password for site logins; Claude Code, Codex and Composio apps</span><em class="state done">Done</em></li>
-          <li class="now"><b>Phase 5</b><span>Sharing and installing skills from a registry</span><em class="state working">Next</em></li>
-          <li><b>Phase 6</b><span>Mobile app, signed desktop releases for macOS and Windows</span><em class="state">Planned</em></li>
+          <li><b>Phase 5</b><span>A skill registry: browse, read and install skills, or share your own from a GitHub link</span><em class="state done">Built</em></li>
+          <li><b>Phase 5b</b><span>In the desktop app: tidy the folders you allow, sort desktop icons, and widgets on a Board</span><em class="state done">Built</em></li>
+          <li class="now"><b>Phase 6</b><span>Phone app for Android and iPhone with bots on the phone; then signed desktop releases and desktop widgets</span><em class="state working">In progress</em></li>
         </ol>
       </section>
 
@@ -139,7 +140,7 @@
           <li class="cmd"><code>docker compose up --build -d</code><button class="copy" data-copy="docker compose up --build -d">Copy</button></li>
         </ol>
         <p class="aside-note">Run the third command twice and paste the results into <code>HENCHLY_MASTER_KEY</code> and <code>BETTER_AUTH_SECRET</code> in <code>.env</code>. Then open <code>http://localhost:5173/app/</code>, create the owner account and add a bot with your API key, or point it at Ollama.</p>
-        <p class="aside-note">Prefer an app? Build the macOS or Windows desktop app from <code>apps/desktop</code>; the README has the steps.</p>
+        <p class="aside-note">Prefer an app? Build the macOS or Windows desktop app from <code>apps/desktop</code>, or the phone app for Android and iPhone from <code>apps/mobile</code>; the README has the steps.</p>
       </section>
     </main>
 
